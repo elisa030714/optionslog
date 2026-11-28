@@ -18,6 +18,7 @@ import type { OmrOptionData, StudentOptionInput } from '../types/omr';
 
 interface OmrCheckStepProps {
   examOptions: OmrOptionData[];
+  isDemo?: boolean;
   inputsMap: Record<string, StudentOptionInput>;
   onToggleOption: (option: OmrOptionData) => void;
   onApplyDemoPreset: () => void;
@@ -29,6 +30,7 @@ const CIRCLE_NUMS = ['①', '②', '③', '④', '⑤'];
 
 export function OmrCheckStep({
   examOptions,
+  isDemo = false,
   inputsMap,
   onToggleOption,
   onApplyDemoPreset,
@@ -54,7 +56,11 @@ export function OmrCheckStep({
         <div className="omr-top-text">
           <div className="omr-step-badge-row">
             <span className="step-tag">STEP 1 · OMR 선지 체크</span>
-            <span className="demo-tag">데모용 자체 제작 모의고사 데이터</span>
+            <span className={isDemo ? 'demo-tag' : 'count-tag'}>
+              {isDemo
+                ? '데모용 자체 제작 모의고사 데이터'
+                : `실제 평가원 기출 ${questionNumbers.length}문항 · 오답률 연동`}
+            </span>
           </div>
           <h2 className="omr-section-title">
             시험지를 보면서 틀렸거나 헷갈렸던 선지 번호만 빠르게 체크하세요

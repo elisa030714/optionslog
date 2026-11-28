@@ -1,10 +1,11 @@
 /**
  * @file src/utils/omrStorage.ts
- * @description OMR 선지 체크 상태, 선지별 헷갈린 이유(드롭다운 및 직접 입력 200자 보존),
- * 개념 카드별 '복습 완료' 체크 상태를 localStorage에 저장·관리하는 유틸리티입니다.
+ * @description 통합 로드된 실제 평가원 기출 데이터(문제지·해설지·오답률) 조회 및
+ * OMR 선지 체크 상태, 헷갈린 이유, 복습 완료 체크를 localStorage에 저장·관리하는 유틸리티입니다.
  */
 
 import omrExamsRaw from '../data/omrExams.json';
+import { INTEGRATED_EXAM_DATA } from './examDataLoader';
 import type {
   DifficultyReasonCode,
   ExamRoundInfo,
@@ -13,12 +14,31 @@ import type {
 } from '../types/omr';
 import { DIFFICULTY_REASON_OPTIONS } from '../types/omr';
 
-const OMR_INPUTS_KEY = 'seonjilog_omr_inputs_v2';
-const COMPLETED_CONCEPTS_KEY = 'seonjilog_completed_concepts_v2';
+const OMR_INPUTS_KEY = 'seonjilog_omr_inputs_v3';
+const COMPLETED_CONCEPTS_KEY = 'seonjilog_completed_concepts_v3';
 const AI_MODE_KEY = 'seonjilog_analyze_mode_v2';
 
-const examRounds = omrExamsRaw.examRounds as ExamRoundInfo[];
-const allOptions = omrExamsRaw.options as OmrOptionData[];
+// 업로드된 27개 실제 기출 JSON이 있으면 우선 사용하고, 없으면 기존 데모 JSON 폴백
+const examRounds: ExamRoundInfo[] =
+  INTEGRATED_EXAM_DATA.examRounds.length > 0
+    ? INTEGRATED_EXAM_DATA.examRounds
+    : (omrExamsRaw.examRounds as ExamRoundInfo[]);
+
+const allOptionsMap: Record<string, OmrOptionData[]> =
+  INTEGRATED_EXAM_DATA.examRounds.length > 0
+    ? INTEGRATED_EXAM_DATA.optionsByExam
+    : {
+        ...(omrExamsRaw.options as OmrOptionData[]).reduce<
+          Record<string, OmrOptionData[]>
+        >((acc, opt) => {
+          acc[opt.examId] = acc[opt.examId] ?? [];
+          acc[opt.examId].push(opt);
+          return acc;
+        }, {}),
+      };
+
+const allOptionsFlat: OmrOptionData[] = Object.values(allOptionsMap).flat();
+
 const subjects = omrExamsRaw.subjects as Array<{
   id: string;
   name: string;
@@ -30,6 +50,13 @@ export function getAvailableSubjects() {
   return subjects;
 }
 
+/** 사용 가능한 학년도 목록 조회 (최신순 또는 오름차순) */
+export function getAvailableYears(): number[] {
+  return Array.from(new Set(examRounds.map((r) => r.academicYear))).sort(
+    (a, b) => b - a
+  );
+}
+
 /** 모의고사 회차 목록 조회 */
 export function getExamRounds(): ExamRoundInfo[] {
   return examRounds;
@@ -37,12 +64,12 @@ export function getExamRounds(): ExamRoundInfo[] {
 
 /** 특정 모의고사 ID의 전체 선지 데이터 조회 */
 export function getOptionsByExamId(examId: string): OmrOptionData[] {
-  return allOptions.filter((opt) => opt.examId === examId);
+  return allOptionsMap[examId] ?? [];
 }
 
 /** 선지 고유 ID로 선지 데이터 단건 조회 */
 export function getOmrOptionById(optionId: string): OmrOptionData | undefined {
-  return allOptions.find((opt) => opt.optionId === optionId);
+  return allOptionsFlat.find((opt) => opt.optionId === optionId);
 }
 
 /** 드롭다운 코드에 해당하는 한글 라벨 반환 */
@@ -52,9 +79,7 @@ export function getDifficultyReasonLabel(code: DifficultyReasonCode): string {
   return found ? found.label : '이유 미선택';
 }
 
-/**
- * localStorage에서 학생 입력 상태 전체 로드
- */
+/** localStorage에서 학생 입력 상태 전체 로드 */
 export function loadStudentInputsMap(): Record<string, StudentOptionInput> {
   try {
     const raw = localStorage.getItem(OMR_INPUTS_KEY);
@@ -66,9 +91,7 @@ export function loadStudentInputsMap(): Record<string, StudentOptionInput> {
   }
 }
 
-/**
- * localStorage에 학생 입력 상태 전체 저장
- */
+/** localStorage에 학생 입력 상태 전체 저장 */
 export function saveStudentInputsMap(
   map: Record<string, StudentOptionInput>
 ): void {
@@ -79,10 +102,7 @@ export function saveStudentInputsMap(
   }
 }
 
-/**
- * 개념별 '복습 완료' 체크 상태 로드
- * key 형식: `${examId}__${conceptName}`
- */
+/** 개념별 '복습 완료' 체크 상태 로드 */
 export function loadCompletedConceptsMap(): Record<string, boolean> {
   try {
     const raw = localStorage.getItem(COMPLETED_CONCEPTS_KEY);
@@ -94,9 +114,7 @@ export function loadCompletedConceptsMap(): Record<string, boolean> {
   }
 }
 
-/**
- * 특정 개념의 '복습 완료' 상태 토글 및 저장
- */
+/** 특정 개념의 '복습 완료' 상태 토글 및 저장 */
 export function toggleConceptCompleted(
   examId: string,
   conceptName: string
@@ -115,9 +133,7 @@ export function toggleConceptCompleted(
   return next;
 }
 
-/**
- * AI 분석 모드 ('mock' | 'api') 설정 로드 및 저장
- */
+/** AI 분석 모드 ('mock' | 'api') 설정 로드 및 저장 */
 export function loadAnalyzeMode(): 'mock' | 'api' {
   try {
     return localStorage.getItem(AI_MODE_KEY) === 'api' ? 'api' : 'mock';

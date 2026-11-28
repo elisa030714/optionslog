@@ -61,8 +61,15 @@ export interface OmrOptionData {
   correctJudgment: boolean;     // 선지 정오 (true: 옳은 선지 O, false: 틀린 선지 X)
   conceptTags: string[];        // 검수된 핵심 개념 태그 목록 (예: ["롤스의 정의론", "차등의 원칙"])
   explanation: string;          // 검증된 해설
-  source: string;               // 출처 표기 (데모 데이터 명시)
-  isDemo: boolean;              // 데모 여부 (true)
+  source: string;               // 출처 표기
+  isDemo: boolean;              // 데모 여부
+  thinkers?: string[];          // 관련 사상가/핵심어 목록 (실제 기출 해설 JSON)
+  questionWrongRate?: number;   // 문항 전체 오답률 (%)
+  wrongRateRank?: number;       // 오답률 순위 (TOP 15)
+  optionChoiceRate?: number;    // 해당 선지 선택률 (%)
+  topTrapChoice?: number;       // 최다 선택 오답 선지 번호
+  questionScore?: number;       // 문항 배점 (2점 / 3점)
+  correctAnswerNumber?: number; // 해당 문항의 정답 선지 번호 (1~5)
 }
 
 /**

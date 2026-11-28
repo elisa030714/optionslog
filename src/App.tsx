@@ -19,6 +19,7 @@ import type {
 } from './types/omr';
 import {
   getAvailableSubjects,
+  getAvailableYears,
   getExamRounds,
   getOptionsByExamId,
   loadAnalyzeMode,
@@ -36,12 +37,15 @@ import { AnalysisReportStep } from './components/AnalysisReportStep';
 export function App() {
   const subjects = getAvailableSubjects();
   const examRounds = getExamRounds();
+  const availableYears = getAvailableYears();
 
   // 1. 모의고사 선택 상태
-  const [selectedYear, setSelectedYear] = useState<number>(2025);
+  const [selectedYear, setSelectedYear] = useState<number>(
+    availableYears[0] ?? 2025
+  );
   const [selectedExamType, setSelectedExamType] = useState<
     '6월 모의평가' | '9월 모의평가' | '수능'
-  >('9월 모의평가');
+  >('6월 모의평가');
   const [selectedSubject, setSelectedSubject] =
     useState<string>('생활과 윤리');
 
@@ -137,47 +141,53 @@ export function App() {
     });
   };
 
-  // 시연용 예시 프리셋 적용 (반복 등장 개념과 직접 입력이 잘 드러나도록 7개 선지 마킹)
+  // 시연용 예시 프리셋 적용 (현재 회차의 실제 문항에서 7개 선지 마킹)
   const handleApplyDemoPreset = () => {
     const presetConfig: Array<{
-      index: number;
+      qNum: number;
+      optNum: number;
       reason: DifficultyReasonCode;
       custom: string;
     }> = [
       {
-        index: 0, // 1번 ① (롤스 정의론)
-        reason: 'custom',
-        custom:
-          '롤스랑 노직의 차등의 원칙과 소유 권리 개념이 계속 헷갈려요.',
-      },
-      {
-        index: 3, // 1번 ④ (노직 소유 권리론)
+        qNum: 9,
+        optNum: 1,
         reason: 'confused_similar',
         custom: '',
       },
       {
-        index: 10, // 3번 ① (롤스 정의론)
+        qNum: 9,
+        optNum: 3,
+        reason: 'custom',
+        custom: '사상가 간 입장이 비슷해 보여서 보기 ㄱ, ㄴ, ㄷ 구분이 헷갈려요.',
+      },
+      {
+        qNum: 12,
+        optNum: 2,
         reason: 'confused_phrasing',
         custom: '',
       },
       {
-        index: 13, // 3번 ④ (롤스 정의론)
+        qNum: 14,
+        optNum: 1,
         reason: 'unsure_evidence',
         custom: '',
       },
       {
-        index: 23, // 5번 ④ (롤스 정의론 vs 노직)
+        qNum: 15,
+        optNum: 2,
+        reason: 'custom',
+        custom: '롤스와 노직의 분배 기준과 조건 표현이 자꾸 헷갈려요.',
+      },
+      {
+        qNum: 15,
+        optNum: 4,
         reason: 'confused_similar',
         custom: '',
       },
       {
-        index: 5, // 2번 ① (칸트 의무론)
-        reason: 'custom',
-        custom:
-          "개념은 아는데 '모든', '반드시', '결과' 같은 표현 때문에 틀리는 것 같아요.",
-      },
-      {
-        index: 33, // 7번 ④ (노직 소유 권리론)
+        qNum: 19,
+        optNum: 2,
         reason: 'unknown_concept',
         custom: '',
       },
@@ -185,7 +195,6 @@ export function App() {
 
     setInputsMap((prev) => {
       const nextMap = { ...prev };
-      // 현재 회차 초기화 후 프리셋 적용
       for (const opt of examOptions) {
         if (nextMap[opt.optionId]) {
           nextMap[opt.optionId] = {
@@ -196,7 +205,11 @@ export function App() {
       }
 
       for (const item of presetConfig) {
-        const targetOpt = examOptions[item.index];
+        const targetOpt =
+          examOptions.find(
+            (o) =>
+              o.questionNumber === item.qNum && o.optionNumber === item.optNum
+          ) ?? examOptions[item.qNum - 1];
         if (targetOpt) {
           nextMap[targetOpt.optionId] = {
             optionId: targetOpt.optionId,
@@ -328,7 +341,11 @@ export function App() {
                   setStep('step1_omr');
                 }}
               >
-                <option value={2025}>2025학년도 (데모)</option>
+                {availableYears.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}학년도
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -437,6 +454,7 @@ export function App() {
         {step === 'step1_omr' && (
           <OmrCheckStep
             examOptions={examOptions}
+            isDemo={currentExam.isDemo}
             inputsMap={inputsMap}
             onToggleOption={handleToggleOption}
             onApplyDemoPreset={handleApplyDemoPreset}

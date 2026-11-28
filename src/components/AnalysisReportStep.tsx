@@ -245,13 +245,40 @@ export function AnalysisReportStep({
                             "{opt.optionText}"
                           </p>
 
+                          {(opt.questionWrongRate !== undefined ||
+                            opt.optionChoiceRate !== undefined ||
+                            opt.correctAnswerNumber !== undefined) && (
+                            <div className="expanded-rate-badges">
+                              {opt.correctAnswerNumber !== undefined && (
+                                <span className="rate-pill">
+                                  문항 정답: {CIRCLE_NUMS[opt.correctAnswerNumber - 1]}
+                                </span>
+                              )}
+                              {opt.questionWrongRate !== undefined && (
+                                <span className="rate-pill rate-pill-warn">
+                                  문항 오답률 {opt.questionWrongRate}%
+                                  {opt.wrongRateRank ? ` (TOP ${opt.wrongRateRank})` : ''}
+                                </span>
+                              )}
+                              {opt.optionChoiceRate !== undefined && (
+                                <span className="rate-pill">
+                                  이 선지 선택률 {opt.optionChoiceRate}%
+                                </span>
+                              )}
+                              {opt.topTrapChoice !== undefined && (
+                                <span className="rate-pill">
+                                  최다 오답 함정: {CIRCLE_NUMS[opt.topTrapChoice - 1]}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
                           <div className="expanded-explanation-box">
-                            <strong>검증된 해설:</strong> {opt.explanation}
+                            <strong>핵심 해설:</strong> {opt.explanation}
                           </div>
 
                           <div className="expanded-source-footer">
-                            출처: {opt.source} · 개념 태그:{' '}
-                            {opt.conceptTags.join(', ')}
+                            출처: {opt.source} · 주제: {opt.questionTopic}
                           </div>
                         </div>
                       );
