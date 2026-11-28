@@ -8,7 +8,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import omrExams from '../src/data/omrExams.json';
 
 interface AnalyzeOptionPayload {
   optionId: string;
@@ -49,10 +48,20 @@ function getValidOptionIdsForExam(examId: string): Set<string> {
   const validSet = new Set<string>();
 
   // 1. 데모 JSON 확인
-  for (const o of omrExams.options) {
-    if (o.examId === examId) {
-      validSet.add(o.optionId);
+  try {
+    const demoPath = path.join(process.cwd(), 'src', 'data', 'omrExams.json');
+    if (fs.existsSync(demoPath)) {
+      const demoJson = JSON.parse(fs.readFileSync(demoPath, 'utf8')) as {
+        options?: Array<{ examId: string; optionId: string }>;
+      };
+      for (const o of demoJson.options ?? []) {
+        if (o.examId === examId) {
+          validSet.add(o.optionId);
+        }
+      }
     }
+  } catch {
+    // 파일 읽기 실패 시 무시
   }
 
   // 2. 업로드된 실제 기출 해설 JSON 폴더 확인 (예: 2024_06_life_ethics -> 2024_06_life_ethics_exp.json)

@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/analyze.ts": {
+      "includeFiles": "src/data/**"
+    }
+  }
+}
