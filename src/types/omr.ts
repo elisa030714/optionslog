@@ -87,16 +87,39 @@ export interface StudentOptionInput {
 }
 
 /**
+ * 구별해야 할 두 개념(또는 두 원칙)의 핵심 비교 정보
+ * - 실제 선지 및 검증된 해설에 근거가 있을 때만 생성됩니다.
+ */
+export interface ConceptComparisonPair {
+  conceptAName: string;
+  conceptASummary: string;
+  conceptBName: string;
+  conceptBSummary: string;
+  decisiveCriterion: string;
+}
+
+/**
  * [Section 7] AI 출력 JSON 구조 (개념별 분석 카드 1개)
  */
 export interface ConceptAnalysisCard {
-  conceptName: string;          // 개념명 (예: "롤스의 정의론")
+  conceptName: string;          // 1. 복습할 개념명
   relatedOptionIds: string[];   // 연결된 선택 선지 ID 목록
   selectedCount: number;        // 관련 선지 개수
+  distinctQuestionCount: number; // 서로 다른 문항 수
+  repeatPatternLabel: '여러 문항에서 반복' | '한 문항 집중 점검' | '단일 선지 점검';
   reportedDifficulties: string[]; // 학생이 자기보고한 주요 어려움 요약 목록
-  reviewPoint: string;          // AI가 제시하는 구체적 복습 행동 포인트
+  commonConfusionPoint: string; // 2. AI가 찾은 공통 혼동 지점 (한 문장)
+  comparisonPair?: ConceptComparisonPair; // 3. 구별해야 할 핵심 개념 비교 (근거가 있을 때만)
+  singleConceptCriterion?: string; // 단일 개념만 확인하면 될 때 핵심 판단 기준
+  nextCheckQuestion: string;    // 4. 다음에 선지를 볼 때 확인할 판단 질문
+  needsFurtherCheck: boolean;   // 근거 부족 시 '추가 확인 필요' 표시
+  reviewPoint: string;          // 종합 복습 포인트
   recommendationReason: string; // 학생의 자기보고(선택 이유/직접 입력)가 어떻게 반영되었는지 설명
-  priorityLabel: '반복해서 헷갈린 개념' | '우선 복습하면 좋을 개념' | '함께 점검할 개념';
+  priorityLabel:
+    | '반복해서 헷갈린 개념'
+    | '우선 복습하면 좋을 개념'
+    | '함께 점검할 개념'
+    | '추가 확인 필요';
 }
 
 /**

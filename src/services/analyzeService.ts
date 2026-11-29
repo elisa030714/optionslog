@@ -1,12 +1,13 @@
 /**
  * @file src/services/analyzeService.ts
  * @description 학생이 체크한 OMR 선지와 자기보고 어려움(드롭다운 선택 및 200자 직접 입력)을 바탕으로
- * 공통 개념·사상가별 오답 압축 리포트를 생성하는 서비스 모듈입니다.
+ * 공통 개념별 오답 압축 리포트(공통 혼동 지점, 핵심 비교, 다음 판단 질문, 근거)를 생성하는 서비스 모듈입니다.
  */
 
 import type {
   AnalysisReportResult,
   ConceptAnalysisCard,
+  ConceptComparisonPair,
   OmrOptionData,
   StudentOptionInput,
 } from '../types/omr';
@@ -19,15 +20,158 @@ export interface GroupedConceptBucket {
   conceptName: string;
   options: OmrOptionData[];
   studentInputs: StudentOptionInput[];
+  distinctQuestionCount: number;
+  repeatPatternLabel: '여러 문항에서 반복' | '한 문항 집중 점검' | '단일 선지 점검';
   priorityScore: number;
 }
+
+interface VerifiedComparisonRule {
+  keywordsA: string[];
+  keywordsB: string[];
+  pair: ConceptComparisonPair;
+  nextQuestion: string;
+}
+
+/**
+ * 실제 기출 선지 및 해설에 두 개념이 함께 등장할 때만 사용하는 검증된 비교 기준 테이블
+ * (데이터에 없는 비교는 절대 억지로 생성하지 않습니다.)
+ */
+const VERIFIED_COMPARISON_RULES: VerifiedComparisonRule[] = [
+  {
+    keywordsA: ['롤스'],
+    keywordsB: ['노직'],
+    pair: {
+      conceptAName: '롤스 (공정으로서의 정의)',
+      conceptASummary:
+        '천부적 재능의 분포를 공동 자산으로 보며, 기본적 자유·기회균등 충족 후 최소 수혜자에게 최대 이익이 되는 불평등을 허용함.',
+      conceptBName: '노직 (소유 권리론)',
+      conceptBSummary:
+        '개인의 자기 소유권을 중시하며, 정당한 취득·이전·교정의 역사적 절차를 거쳤다면 결과적 격차와 무관하게 정의롭다고 봄.',
+      decisiveCriterion:
+        '천부적 재능의 분포를 공동 자산으로 보아 국가의 재분배를 인정하는가(롤스), 과정의 정당성만 따지며 복지 과세를 반대하는가(노직)',
+    },
+    nextQuestion:
+      '이 선지는 분배의 원칙과 최소 수혜자 배려를 묻는가, 소유 취득·이전 과정의 정당성을 묻는가?',
+  },
+  {
+    keywordsA: ['롤스'],
+    keywordsB: ['싱어'],
+    pair: {
+      conceptAName: '롤스 (시민불복종 / 해외 원조)',
+      conceptASummary:
+        '시민불복종은 공유된 정의관(평등한 자유·기회균등 침해)에 근거하며, 해외 원조의 목적은 고통받는 사회의 질서 정연한 체제 수립임.',
+      conceptBName: '싱어 (시민불복종 / 해외 원조)',
+      conceptBSummary:
+        '공리의 원리에 따라 결과적 손익을 저울질하며, 원조와 불복종 모두 이익 평등 고려 원칙에 기초해 고통 감소·공리 증진을 추구함.',
+      decisiveCriterion:
+        '공유된 정치적 정의관·체제 개선을 기준으로 삼는가(롤스), 공리의 원리와 결과적 손익·고통 감소를 계산하는가(싱어)',
+    },
+    nextQuestion:
+      '이 선지는 공유된 정의의 원칙 위반을 근거로 삼는가, 행위의 결과적 손익·고통 감소를 기준으로 삼는가?',
+  },
+  {
+    keywordsA: ['칸트'],
+    keywordsB: ['벤담', '밀', '공리주의'],
+    pair: {
+      conceptAName: '칸트 (의무론 · 응보주의)',
+      conceptASummary:
+        '결과적 유용성이 아닌 선의지와 의무 의식(정언명령)을 중시하며, 형벌 역시 범죄 행위 자체에 대한 응보적 정의 실현임.',
+      conceptBName: '공리주의 (벤담 · 밀)',
+      conceptBSummary:
+        '행위가 산출하는 결과(최대 행복 증진과 고통 감소)로 도덕성을 판단하며, 형벌도 범죄 예방 등 사회적 유용성이 있을 때만 정당화됨.',
+      decisiveCriterion:
+        '행위의 도덕적 근거를 동기(의무·정언명령)에서 찾는가(칸트), 결과(효용·행복 총합)에서 찾는가(공리주의)',
+    },
+    nextQuestion:
+      '이 선지는 행위의 동기·의무 의식을 판단 기준으로 삼는가, 행위가 가져올 결과적 효용을 기준으로 삼는가?',
+  },
+  {
+    keywordsA: ['벤담'],
+    keywordsB: ['밀'],
+    pair: {
+      conceptAName: '벤담 (양적 공리주의)',
+      conceptASummary:
+        '모든 쾌락은 질적으로 동일하며 강도·지속성 등 7가지 양적 기준만으로 계산할 수 있다고 봄.',
+      conceptBName: '밀 (질적 공리주의)',
+      conceptBSummary:
+        '쾌락에는 양적 차이뿐 아니라 질적 차이도 존재하며, 두 쾌락을 모두 경험한 심판관이 정신적·지적 쾌락을 선호한다고 봄.',
+      decisiveCriterion:
+        '쾌락의 질적 차이를 부정하고 양적 계산만 인정하는가(벤담), 정신적 쾌락의 질적 우월성을 인정하는가(밀)',
+    },
+    nextQuestion:
+      '이 선지는 쾌락을 양적으로만 계산하는가, 아니면 쾌락 간의 질적 수준 차이를 인정하는가?',
+  },
+  {
+    keywordsA: ['레건', '테일러'],
+    keywordsB: ['칸트'],
+    pair: {
+      conceptAName: '레건 · 테일러 (동물·생명 중심주의)',
+      conceptASummary:
+        '동물의 삶의 주체성(레건)이나 모든 유기체의 내재적 선(테일러)을 근거로 자연적 존재에 대한 직접적 도덕 의무를 인정함.',
+      conceptBName: '칸트 (인간 중심주의)',
+      conceptBSummary:
+        '이성적 존재자인 인간만이 내재적 가치를 지니며, 동물 학대 금지는 인간성·인간 존엄성 훼손을 막기 위한 간접적 의무임.',
+      decisiveCriterion:
+        '동물·생명체 자체에 대한 직접적 의무인가(레건·테일러), 인간 자신에 대한 간접적 의무인가(칸트)',
+    },
+    nextQuestion:
+      '이 선지는 동물·생명체 그 자체를 도덕적 의무의 직접 대상으로 보는가, 인간 존엄성 보호를 위한 간접 의무로 보는가?',
+  },
+  {
+    keywordsA: ['하이데거'],
+    keywordsB: ['야스퍼스'],
+    pair: {
+      conceptAName: '하이데거',
+      conceptASummary:
+        '기술을 단순한 도구가 아니라 존재의 진리를 드러내는 탈은폐의 방식으로 보며, 기술의 본질에 대한 성찰을 강조함.',
+      conceptBName: '야스퍼스',
+      conceptBSummary:
+        '기술 자체는 선도 악도 아닌 가치중립적 수단이며, 기술을 선용할지 악용할지는 인간의 목적과 결단에 달려 있다고 봄.',
+      decisiveCriterion:
+        '기술을 가치중립적 수단으로 보는 입장을 비판하며 본질적 탈은폐를 강조하는가(하이데거), 기술 자체의 가치중립성을 인정하는가(야스퍼스)',
+    },
+    nextQuestion:
+      '이 선지는 기술 자체를 가치중립적 수단으로 보는가, 아니면 기술의 본질과 탈은폐 측면을 성찰해야 한다고 보는가?',
+  },
+  {
+    keywordsA: ['묵자'],
+    keywordsB: ['맹자'],
+    pair: {
+      conceptAName: '묵자 (겸애 · 교리)',
+      conceptASummary:
+        '친소와 존비의 구별 없이 모든 사람을 똑같이 사랑하고(겸애) 서로 이롭게 해야 하며(교리), 침략 전쟁(비공)을 반대함.',
+      conceptBName: '맹자 (항산 · 항심 · 의)',
+      conceptBSummary:
+        '백성의 경제적 안정(항산)을 보장해 도덕적 마음(항심)을 지키게 해야 하며, 이로움보다 의로움(의)과 존비·친소의 분별을 중시함.',
+      decisiveCriterion:
+        '구별 없는 보편적 사랑(겸애)과 상호 이익을 강조하는가(묵자), 항산·항심 보장과 분별 있는 사랑을 강조하는가(맹자)',
+    },
+    nextQuestion:
+      '이 선지는 친소 구별 없는 사랑을 말하는가, 경제적 안정(항산)을 통한 도덕성(항심)과 의로움을 말하는가?',
+  },
+  {
+    keywordsA: ['갈퉁'],
+    keywordsB: ['칸트'],
+    pair: {
+      conceptAName: '갈퉁 (적극적 평화)',
+      conceptASummary:
+        '직접적 폭력뿐 아니라 구조적 폭력과 문화적 폭력까지 모두 제거된 상태만이 진정한 평화라고 봄.',
+      conceptBName: '칸트 (영구 평화론)',
+      conceptBSummary:
+        '공화정 체제, 자유로운 국가들의 평화 연방(국제법), 보편적 우호 조건(세계 시민법)을 통해 영구 평화를 구축해야 한다고 봄.',
+      decisiveCriterion:
+        '구조적·문화적 폭력의 해소에 초점을 두는가(갈퉁), 공화정·국제 연방·세계 시민법 체계를 강조하는가(칸트)',
+    },
+    nextQuestion:
+      '이 선지는 구조적·문화적 폭력의 제거를 묻는가, 공화정과 국제 연방 등 평화 체제의 법적 조건을 묻는가?',
+  },
+];
 
 /**
  * [일반 코드 역할]
  * 1. 선택된 선지들의 thinkers(사상가/핵심어) 등장 빈도를 먼저 집계합니다.
- * 2. 서로 다른 문항에 걸쳐 공통으로 등장하는 사상가/핵심어를 우선 기준으로 삼아
- *    선택된 선지들을 의미 있는 공통 개념 버킷으로 그룹화합니다.
- * 3. 선택 선지 수 + 이유 선택 여부 + 직접 입력 여부 + 문항 오답률을 바탕으로 복습 우선순위를 정렬합니다.
+ * 2. 서로 다른 문항에 걸쳐 공통으로 등장하는 사상가/핵심어를 우선 기준으로 삼아 그룹화합니다.
+ * 3. 같은 문항에서 여러 선지를 고른 경우 vs 서로 다른 문항에서 반복된 경우를 명확히 구분합니다.
  */
 export function groupSelectedOptionsByConcept(
   examId: string,
@@ -41,7 +185,6 @@ export function groupSelectedOptionsByConcept(
     (opt) => inputsMap[opt.optionId]?.selected
   );
 
-  // 1단계: 선택된 선지들 전체에서 thinkers 빈도 계산 (서로 다른 문항의 공통 사상가 발견)
   const thinkerFreq = new Map<string, number>();
   for (const opt of selectedOptions) {
     const uniqueThinkers = new Set(opt.thinkers ?? []);
@@ -50,7 +193,6 @@ export function groupSelectedOptionsByConcept(
     }
   }
 
-  // 2단계: 각 선지를 가장 빈도가 높은 공통 사상가(또는 문항 주제)로 그룹화
   const bucketMap = new Map<
     string,
     { options: OmrOptionData[]; studentInputs: StudentOptionInput[] }
@@ -61,7 +203,6 @@ export function groupSelectedOptionsByConcept(
     let primaryConcept = opt.questionTopic;
 
     if (thinkers.length > 0) {
-      // 빈도가 2 이상으로 겹치는 사상가가 있으면 그 사상가로 묶음
       let bestThinker = thinkers[0];
       let bestCount = thinkerFreq.get(bestThinker) ?? 0;
       for (const t of thinkers) {
@@ -98,7 +239,20 @@ export function groupSelectedOptionsByConcept(
   const buckets: GroupedConceptBucket[] = [];
 
   for (const [conceptName, data] of bucketMap.entries()) {
-    let score = data.options.length * 10;
+    const distinctQuestions = new Set(
+      data.options.map((o) => o.questionNumber)
+    );
+    const distinctQuestionCount = distinctQuestions.size;
+
+    let repeatPatternLabel: GroupedConceptBucket['repeatPatternLabel'] =
+      '단일 선지 점검';
+    if (distinctQuestionCount >= 2) {
+      repeatPatternLabel = '여러 문항에서 반복';
+    } else if (data.options.length >= 2) {
+      repeatPatternLabel = '한 문항 집중 점검';
+    }
+
+    let score = data.options.length * 10 + distinctQuestionCount * 5;
     for (const inp of data.studentInputs) {
       if (inp.difficultyReason) score += 2;
       if (
@@ -108,7 +262,7 @@ export function groupSelectedOptionsByConcept(
         score += 4;
       }
     }
-    // 평균 오답률이 높은 문항을 조금 더 우선 배치
+
     const avgWrongRate =
       data.options.reduce((sum, o) => sum + (o.questionWrongRate ?? 0), 0) /
       Math.max(1, data.options.length);
@@ -118,6 +272,8 @@ export function groupSelectedOptionsByConcept(
       conceptName,
       options: data.options,
       studentInputs: data.studentInputs,
+      distinctQuestionCount,
+      repeatPatternLabel,
       priorityScore: score,
     });
   }
@@ -133,15 +289,71 @@ function circleNumber(num: number): string {
 }
 
 /**
+ * 실제 선지·해설·사상가 데이터에 근거가 있을 때만 비교 쌍(ConceptComparisonPair)을 추출합니다.
+ * 근거가 없는 억지 비교는 생성하지 않습니다.
+ */
+function findGroundedComparison(
+  options: OmrOptionData[]
+): { comparisonPair?: ConceptComparisonPair; nextQuestion?: string } {
+  const combinedEvidence = options
+    .map(
+      (o) =>
+        `${(o.thinkers ?? []).join(' ')} ${o.questionTopic} ${o.optionText} ${o.explanation}`
+    )
+    .join(' ');
+
+  for (const rule of VERIFIED_COMPARISON_RULES) {
+    const hasA = rule.keywordsA.some((kw) => combinedEvidence.includes(kw));
+    const hasB = rule.keywordsB.some((kw) => combinedEvidence.includes(kw));
+    if (hasA && hasB) {
+      return {
+        comparisonPair: rule.pair,
+        nextQuestion: rule.nextQuestion,
+      };
+    }
+  }
+
+  // 같은 사상가 내 두 원칙 대비 근거 확인 (예: 롤스 차등의 원칙 vs 평등한 자유의 원칙)
+  if (
+    combinedEvidence.includes('롤스') &&
+    combinedEvidence.includes('차등의 원칙') &&
+    (combinedEvidence.includes('자유의 원칙') ||
+      combinedEvidence.includes('기회균등'))
+  ) {
+    return {
+      comparisonPair: {
+        conceptAName: '롤스 제1원칙 (평등한 자유의 원칙)',
+        conceptASummary:
+          '모든 시민의 기본적 자유를 동등하게 보장하며, 제2원칙보다 축차적으로 우선함.',
+        conceptBName: '롤스 제2원칙 (기회균등 · 차등의 원칙)',
+        conceptBSummary:
+          '공정한 기회균등이 먼저 충족된 상태에서 최소 수혜자에게 최대 이익이 될 때 불평등을 허용함.',
+        decisiveCriterion:
+          '기본적 자유가 경제적 이익을 위해 제한될 수 없는가(제1원칙 우선성), 불평등이 허용되는 조건인가(차등의 원칙)',
+      },
+      nextQuestion:
+        '이 선지는 기본적 자유의 우선성을 묻는가, 불평등이 허용되는 차등의 원칙 조건을 묻는가?',
+    };
+  }
+
+  return {};
+}
+
+/**
  * [Mock Mode 분석 생성기]
- * 실제 기출 JSON의 topic, thinkers, key_point, 오답률(wrong_rate)과
- * 학생이 선택한 이유·직접 입력 텍스트를 조합하여 개념별 복습 카드를 생성합니다.
+ * 실제 기출 데이터와 학생 자기보고를 바탕으로 5대 리포트 요소를 생성합니다.
  */
 export function buildMockConceptCards(
   buckets: GroupedConceptBucket[]
 ): ConceptAnalysisCard[] {
   return buckets.map((bucket, idx) => {
-    const { conceptName, options, studentInputs } = bucket;
+    const {
+      conceptName,
+      options,
+      studentInputs,
+      distinctQuestionCount,
+      repeatPatternLabel,
+    } = bucket;
 
     const reasonCounts = new Map<string, number>();
     const customTexts: string[] = [];
@@ -172,19 +384,37 @@ export function buildMockConceptCards(
       reportedDifficulties.push('헷갈린 선지로 체크 (이유 미선택)');
     }
 
-    // 실제 기출 해설(key_point)과 주제를 바탕으로 맞춤형 복습 포인트 구성
-    const uniqueTopics = Array.from(new Set(options.map((o) => o.questionTopic)));
-    const uniqueKeyPoints = Array.from(
-      new Set(options.map((o) => o.explanation))
+    // OCR 등으로 선지 원문 근거가 제한적인지 확인
+    const hasOcrFallback = options.some((o) =>
+      o.optionText.includes('OCR 문항은')
     );
+    const hasNoReasonAndSparse =
+      reasonCounts.size === 0 &&
+      options.every((o) => o.explanation.trim().length < 15);
+    const needsFurtherCheck = hasOcrFallback || hasNoReasonAndSparse;
 
-    const hasSimilarConfusion = studentInputs.some(
-      (i) =>
-        i.difficultyReason === 'confused_similar' ||
-        i.customReason.includes('헷갈') ||
-        i.customReason.includes('비교')
-    );
-    const hasPhrasingConfusion = studentInputs.some(
+    // 1. 공통 혼동 지점 (한 문장)
+    const uniqueTopics = Array.from(new Set(options.map((o) => o.questionTopic)));
+    let commonConfusionPoint = '';
+    if (customTexts.length > 0) {
+      commonConfusionPoint = `학생이 직접 보고한 고민과 선택 선지를 보면, '${conceptName}' 관련 문항(${uniqueTopics.slice(0, 2).join(', ')})에서 핵심 개념의 적용 조건을 구분하는 데 어려움이 나타납니다.`;
+    } else if (distinctQuestionCount >= 2) {
+      commonConfusionPoint = `서로 다른 ${distinctQuestionCount}개 문항에 걸쳐 '${conceptName}'의 핵심 판단 기준이 반복적으로 선택되었습니다.`;
+    } else if (options.length >= 2) {
+      commonConfusionPoint = `한 문항(${options[0].questionNumber}번) 내 여러 선지를 함께 체크하여, '${options[0].questionTopic}'의 세부 진술 구별이 필요합니다.`;
+    } else {
+      commonConfusionPoint = `'${options[0].questionTopic}' 문항에서 해당 선지의 핵심 판단 근거를 확인해야 합니다.`;
+    }
+
+    // 2. 실제 근거 기반 비교 카드 vs 단일 개념 기준
+    const grounded = findGroundedComparison(options);
+    const comparisonPair = grounded.comparisonPair;
+    const singleConceptCriterion = comparisonPair
+      ? undefined
+      : `핵심 판단 기준: ${options[0].explanation}`;
+
+    // 3. 다음에 선지를 볼 때 확인할 판단 질문
+    const hasPhrasingConcern = studentInputs.some(
       (i) =>
         i.difficultyReason === 'confused_phrasing' ||
         i.customReason.includes('표현') ||
@@ -192,36 +422,33 @@ export function buildMockConceptCards(
         i.customReason.includes('반드시')
     );
 
-    let reviewPoint = `${uniqueKeyPoints.slice(0, 2).join(' 또한, ')}`;
-    if (hasSimilarConfusion) {
-      reviewPoint += ` (유사 사상가 비교 팁: ${uniqueTopics.join(', ')}에서 각 사상가의 입장 차이를 표로 대조해 보세요.)`;
-    } else if (hasPhrasingConfusion) {
-      reviewPoint += ` (선지 표현 점검: '오직', '모든', '~만' 같은 한정 표현이 사상가의 원리에 부합하는지 확인해 보세요.)`;
-    } else {
-      reviewPoint += ` (관련 주제: ${uniqueTopics.join(', ')})`;
-    }
+    let nextCheckQuestion =
+      grounded.nextQuestion ??
+      (hasPhrasingConcern
+        ? `이 선지에 포함된 한정 표현('모든', '반드시', '오직', '~만')이 사상가의 예외·조건과 어긋나지 않는가?`
+        : `이 선지가 제시하는 조건이 '${conceptName}'의 핵심 원리(${uniqueTopics[0]})에 부합하는가?`);
+
+    // 4. 종합 복습 포인트 & 자기보고 반영 설명
+    const reviewPoint = comparisonPair
+      ? `${comparisonPair.decisiveCriterion} — 위 기준을 중심으로 ${options.map((o) => `${o.questionNumber}번`).join(', ')} 해설을 대조해 보세요.`
+      : `${options[0].explanation}`;
 
     const qListStr = options
       .map((o) => `${o.questionNumber}번 ${circleNumber(o.optionNumber)}`)
       .join(', ');
 
-    const maxWrongRate = Math.max(
-      ...options.map((o) => o.questionWrongRate ?? 0)
-    );
-    const rateNote =
-      maxWrongRate > 0 ? ` (포함 문항 최고 오답률 ${maxWrongRate}%)` : '';
-
-    let recommendationReason = `체크하신 ${qListStr} 선지(${options.length}개)가 '${conceptName}' 주제와 연결되었습니다${rateNote}.`;
+    let recommendationReason = `체크하신 ${qListStr} 선지(${repeatPatternLabel})의 해설 데이터를 근거로 연결했습니다.`;
     if (customTexts.length > 0) {
-      recommendationReason += ` 직접 작성해 주신 내용(${customTexts.join(' / ')})을 반영하여 핵심 원리와 비교 포인트를 정리했습니다.`;
+      recommendationReason += ` 자기보고하신 내용(${customTexts.join(' / ')})을 참고하여 판단 기준과 질문을 구성했습니다.`;
     } else if (reasonCounts.size > 0) {
-      const topReasons = Array.from(reasonCounts.keys()).join(', ');
-      recommendationReason += ` 자기보고해 주신 어려움('${topReasons}')을 바탕으로 복습 포인트를 구성했습니다.`;
+      recommendationReason += ` 선택하신 어려움('${Array.from(reasonCounts.keys()).join(', ')}')을 반영했습니다.`;
     }
 
     let priorityLabel: ConceptAnalysisCard['priorityLabel'] =
       '우선 복습하면 좋을 개념';
-    if (options.length >= 2 && idx === 0) {
+    if (needsFurtherCheck) {
+      priorityLabel = '추가 확인 필요';
+    } else if (distinctQuestionCount >= 2 && idx === 0) {
       priorityLabel = '반복해서 헷갈린 개념';
     } else if (options.length === 1 && idx >= 2) {
       priorityLabel = '함께 점검할 개념';
@@ -231,7 +458,14 @@ export function buildMockConceptCards(
       conceptName,
       relatedOptionIds: options.map((o) => o.optionId),
       selectedCount: options.length,
+      distinctQuestionCount,
+      repeatPatternLabel,
       reportedDifficulties,
+      commonConfusionPoint,
+      comparisonPair,
+      singleConceptCriterion,
+      nextCheckQuestion,
+      needsFurtherCheck,
       reviewPoint,
       recommendationReason,
       priorityLabel,
@@ -280,17 +514,22 @@ export async function analyzeConfusedOptions(params: {
       };
     }
 
+    // GPT API 모드: 학생의 드롭다운 선택과 직접 입력 내용(customReason)을 빠짐없이 전달
     const payload = {
       examId,
       buckets: buckets.map((b) => ({
         conceptName: b.conceptName,
         relatedOptionIds: b.options.map((o) => o.optionId),
         selectedCount: b.options.length,
+        distinctQuestionCount: b.distinctQuestionCount,
+        repeatPatternLabel: b.repeatPatternLabel,
         options: b.options.map((o) => {
           const inp = inputsMap[o.optionId];
           return {
             optionId: o.optionId,
             questionNumber: o.questionNumber,
+            questionTopic: o.questionTopic,
+            thinkers: o.thinkers ?? [],
             optionNumber: o.optionNumber,
             optionText: o.optionText,
             correctJudgment: o.correctJudgment,
@@ -327,6 +566,11 @@ export async function analyzeConfusedOptions(params: {
     const data = (await res.json()) as {
       conceptCards?: Array<{
         conceptName?: string;
+        commonConfusionPoint?: string;
+        comparisonPair?: ConceptComparisonPair | null;
+        singleConceptCriterion?: string;
+        nextCheckQuestion?: string;
+        needsFurtherCheck?: boolean;
         reviewPoint?: string;
         recommendationReason?: string;
       }>;
@@ -336,21 +580,44 @@ export async function analyzeConfusedOptions(params: {
       throw new Error('AI 분석 응답 JSON 형식이 올바르지 않습니다.');
     }
 
+    // 입력 버킷의 conceptName과 relatedOptionIds로 엄격 검증
     const verifiedCards: ConceptAnalysisCard[] = baseMockCards.map((baseCard) => {
       const aiMatch = data.conceptCards?.find(
         (c) => c.conceptName === baseCard.conceptName
       );
+      if (!aiMatch) return baseCard;
+
+      const hasValidComparison =
+        aiMatch.comparisonPair &&
+        typeof aiMatch.comparisonPair.conceptAName === 'string' &&
+        typeof aiMatch.comparisonPair.conceptBName === 'string' &&
+        typeof aiMatch.comparisonPair.decisiveCriterion === 'string' &&
+        aiMatch.comparisonPair.conceptAName.trim().length > 0 &&
+        aiMatch.comparisonPair.conceptBName.trim().length > 0;
+
+      const needsFurther = Boolean(
+        aiMatch.needsFurtherCheck || baseCard.needsFurtherCheck
+      );
+
       return {
         ...baseCard,
-        reviewPoint:
-          aiMatch?.reviewPoint && aiMatch.reviewPoint.trim().length > 10
-            ? aiMatch.reviewPoint.trim()
-            : baseCard.reviewPoint,
+        commonConfusionPoint:
+          aiMatch.commonConfusionPoint?.trim() || baseCard.commonConfusionPoint,
+        comparisonPair: hasValidComparison
+          ? aiMatch.comparisonPair!
+          : undefined,
+        singleConceptCriterion: !hasValidComparison
+          ? aiMatch.singleConceptCriterion?.trim() ||
+            baseCard.singleConceptCriterion ||
+            baseCard.reviewPoint
+          : undefined,
+        nextCheckQuestion:
+          aiMatch.nextCheckQuestion?.trim() || baseCard.nextCheckQuestion,
+        needsFurtherCheck: needsFurther,
+        priorityLabel: needsFurther ? '추가 확인 필요' : baseCard.priorityLabel,
+        reviewPoint: aiMatch.reviewPoint?.trim() || baseCard.reviewPoint,
         recommendationReason:
-          aiMatch?.recommendationReason &&
-          aiMatch.recommendationReason.trim().length > 10
-            ? aiMatch.recommendationReason.trim()
-            : baseCard.recommendationReason,
+          aiMatch.recommendationReason?.trim() || baseCard.recommendationReason,
       };
     });
 

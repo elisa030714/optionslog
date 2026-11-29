@@ -1,15 +1,15 @@
 /**
  * @file src/components/AnalysisReportStep.tsx
  * @description [화면 3 — AI 오답 압축 리포트]
- * 학생이 체크한 여러 선지를 공통 개념별로 묶어 한 페이지의 간결한 복습 리포트로 보여줍니다.
+ * 학생이 체크한 선지들을 공통 개념별로 묶어, 다음 문제에서 무엇을 기준으로 구별해야 하는지 한눈에 정리합니다.
  *
- * [필수 구성 요소 준수]
- * - 리포트 상단: 실제 선택 선지 수와 실제 도출된 복습 개념 수를 계산하여 한 문장으로 요약
- *   (예: "7개 선지에서 3개 복습 주제를 찾았어요.")
- * - 개념별 분석 카드: 복습 우선순위 순 배치 (확정적 진단 대신 "반복해서 헷갈린 개념", "우선 복습하면 좋을 개념" 표현 사용)
- * - 각 카드 표시 항목: 개념명, 관련 선지 개수, 학생이 보고한 주요 어려움, AI 복습 포인트, 자기보고 반영 설명
- * - 관련 선지 확인: 클릭 시 선택한 선지 원문, 정오답, 출처(데모 명시), 검증된 해설 펼쳐보기
- * - 복습 완료 체크: localStorage 저장 ("복습 완료는 해당 내용을 확인했다는 의미이며, 개념을 완전히 숙달했다는 의미는 아닙니다" 안내 포함)
+ * [리포트 6대 구성 요소]
+ * 1. 복습할 개념명 (반복 문항 vs 한 문항 집중 구분 및 근거 부족 시 '추가 확인 필요' 표시)
+ * 2. AI가 찾은 공통 혼동 지점 (한 문장)
+ * 3. 구별해야 할 핵심 개념 비교 (근거가 있을 때만 개념 A vs 개념 B + 결정적 기준, 단일 개념은 핵심 판단 기준)
+ * 4. 다음 문제에서 확인할 판단 질문 (정오 판단의 전부가 아닌 핵심 확인 기준 안내)
+ * 5. 관련 선지 및 근거 펼쳐보기 (선택 선지 원문·출처·오답률·자기보고 이유·검증 해설)
+ * 6. 복습 완료 체크 (localStorage 저장)
  */
 
 import { useState } from 'react';
@@ -41,12 +41,8 @@ export function AnalysisReportStep({
   onBackToStep2,
   onBackToStep1,
 }: AnalysisReportStepProps) {
-  // 개념 카드별 '관련 선지 확인' 아코디언 펼침 상태
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>(
-    () => {
-      // 첫 번째 우선순위 카드만 기본으로 살짝 확인할 수 있게 하거나 모두 접힌 상태에서 클릭 시 펼침
-      return {};
-    }
+    {}
   );
 
   const toggleExpandCard = (conceptName: string) => {
@@ -62,7 +58,7 @@ export function AnalysisReportStep({
 
   return (
     <section className="report-step-container">
-      {/* 리포트 상단 한 문장 요약 헤더 */}
+      {/* 리포트 상단 요약 헤더 */}
       <div className="report-hero-summary-card">
         <div className="report-top-badges">
           <span className="step-tag">STEP 3 · AI 오답 압축 리포트</span>
@@ -72,12 +68,11 @@ export function AnalysisReportStep({
             }`}
           >
             {report.mode === 'api'
-              ? 'GPT API (/api/analyze) 분석 완료'
-              : '데모용 Mock 분석 모드 (선택 선지·자기보고 연동)'}
+              ? '실제 GPT API (/api/analyze) 분석 완료'
+              : 'Mock 데모 분석 (사전 규칙·자기보고 기반)'}
           </span>
         </div>
 
-        {/* 동적으로 계산된 한 줄 요약 */}
         <h2 className="report-headline">
           {report.totalSelectedOptions}개 선지에서 {report.totalConceptCount}개
           복습 주제를 찾았어요.
@@ -85,11 +80,10 @@ export function AnalysisReportStep({
 
         <div className="report-metrics-row">
           <div className="metric-chip">
-            선택한 선지 수 <strong>{report.totalSelectedOptions}개</strong>
+            선택한 선지 <strong>{report.totalSelectedOptions}개</strong>
           </div>
           <div className="metric-chip">
-            분석된 주요 복습 개념 수{' '}
-            <strong>{report.totalConceptCount}개</strong>
+            복습 개념 주제 <strong>{report.totalConceptCount}개</strong>
           </div>
           <div className="metric-chip">
             복습 확인 완료{' '}
@@ -100,7 +94,7 @@ export function AnalysisReportStep({
         </div>
 
         <p className="report-completion-disclaimer">
-          ※ 복습 우선순위는 반복해서 체크된 선지 수와 자기보고한 어려움을 바탕으로 정렬되었습니다. '복습 완료' 체크는 해당 내용을 확인했다는 표시이며, 개념을 완전히 숙달했다는 확정적 진단은 아닙니다.
+          ※ 복습 우선순위는 반복 등장 문항과 자기보고 어려움을 반영한 참고 순서이며, '복습 완료' 체크는 해당 내용을 확인했다는 표시입니다.
         </p>
 
         {report.fallbackNotice && (
@@ -108,7 +102,7 @@ export function AnalysisReportStep({
         )}
       </div>
 
-      {/* 개념별 분석 카드 목록 (복습 우선순위 순) */}
+      {/* 개념별 분석 카드 목록 */}
       <div className="concept-cards-list">
         {report.conceptCards.map((card, index) => {
           const isCompleted = Boolean(
@@ -127,7 +121,7 @@ export function AnalysisReportStep({
                 isCompleted ? 'card-completed' : ''
               }`}
             >
-              {/* 카드 상단: 우선순위 배지, 개념명, 관련 선지 개수, 복습 완료 체크 */}
+              {/* 1. 복습할 개념명 & 상태 배지 & 복습 완료 체크 */}
               <div className="concept-card-top-bar">
                 <div className="concept-title-area">
                   <div className="concept-priority-row">
@@ -138,19 +132,21 @@ export function AnalysisReportStep({
                       className={`priority-type-badge ${
                         card.priorityLabel === '반복해서 헷갈린 개념'
                           ? 'priority-high'
+                          : card.priorityLabel === '추가 확인 필요'
+                          ? 'priority-warn'
                           : 'priority-normal'
                       }`}
                     >
                       {card.priorityLabel}
                     </span>
-                    <span className="related-count-badge">
-                      {card.selectedCount}개 선지
+                    <span className="pattern-badge">
+                      {card.repeatPatternLabel} ({card.selectedCount}개 선지)
                     </span>
                   </div>
                   <h3 className="report-concept-name">{card.conceptName}</h3>
                 </div>
 
-                {/* 복습 완료 체크 버튼 (localStorage 연동) */}
+                {/* 6. 복습 완료 체크 */}
                 <label className="review-complete-checkbox">
                   <input
                     type="checkbox"
@@ -163,32 +159,76 @@ export function AnalysisReportStep({
                 </label>
               </div>
 
-              {/* 학생이 보고한 주요 어려움 */}
-              <div className="reported-difficulty-row">
-                <span className="field-inline-label">
-                  내가 보고한 주요 어려움:
-                </span>
-                <div className="difficulty-tags-wrap">
-                  {card.reportedDifficulties.map((diff, i) => (
-                    <span key={i} className="difficulty-tag">
-                      {diff}
-                    </span>
-                  ))}
+              {/* 2. AI가 찾은 공통 혼동 지점 (한 문장) */}
+              <div className="common-confusion-box">
+                <div className="section-mini-label">
+                  AI가 발견한 공통 혼동 지점
                 </div>
+                <p className="common-confusion-text">
+                  {card.commonConfusionPoint}
+                </p>
               </div>
 
-              {/* AI 복습 포인트 */}
-              <div className="ai-review-point-box">
-                <div className="review-point-label">AI 복습 포인트</div>
-                <p className="review-point-text">{card.reviewPoint}</p>
+              {/* 3. 구별해야 할 핵심 개념 비교 (근거가 있을 때만 비교 카드, 아니면 핵심 판단 기준) */}
+              {card.comparisonPair ? (
+                <div className="comparison-pair-box">
+                  <div className="section-mini-label">
+                    구별해야 할 핵심 개념 비교
+                  </div>
+                  <div className="comparison-two-col">
+                    <div className="compare-side-card">
+                      <div className="compare-side-title">
+                        {card.comparisonPair.conceptAName}
+                      </div>
+                      <p className="compare-side-summary">
+                        {card.comparisonPair.conceptASummary}
+                      </p>
+                    </div>
+                    <div className="compare-vs-divider">vs</div>
+                    <div className="compare-side-card">
+                      <div className="compare-side-title">
+                        {card.comparisonPair.conceptBName}
+                      </div>
+                      <p className="compare-side-summary">
+                        {card.comparisonPair.conceptBSummary}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="decisive-criterion-bar">
+                    <strong>결정적 구분 기준:</strong>{' '}
+                    {card.comparisonPair.decisiveCriterion}
+                  </div>
+                </div>
+              ) : (
+                <div className="single-criterion-box">
+                  <div className="section-mini-label">핵심 판단 기준</div>
+                  <p className="single-criterion-text">
+                    {card.singleConceptCriterion || card.reviewPoint}
+                  </p>
+                </div>
+              )}
+
+              {/* 4. 다음 문제에서 확인할 판단 질문 */}
+              <div className="next-check-question-box">
+                <div className="next-check-header">
+                  <span className="next-check-badge">
+                    다음에 선지를 볼 때 확인할 것
+                  </span>
+                  <span className="next-check-disclaimer">
+                    (정오 판단의 전부가 아닌 핵심 확인 기준)
+                  </span>
+                </div>
+                <p className="next-check-question-text">
+                  "{card.nextCheckQuestion}"
+                </p>
               </div>
 
-              {/* 자기보고 내용이 복습 추천에 어떻게 반영되었는지 간결히 표시 */}
+              {/* 자기보고 반영 요약 (간결한 1줄 메타) */}
               <div className="recommendation-reason-line">
-                <strong>분석 반영 내용:</strong> {card.recommendationReason}
+                <strong>분석 근거:</strong> {card.recommendationReason}
               </div>
 
-              {/* 관련 선지 및 해설 펼쳐보기 아코디언 */}
+              {/* 5. 관련 선지 및 근거 펼쳐보기 (접기/펼치기) */}
               <div className="related-options-accordion">
                 <button
                   type="button"
@@ -198,8 +238,8 @@ export function AnalysisReportStep({
                 >
                   <span>
                     {isExpanded
-                      ? `▲ 관련 선지(${card.selectedCount}개) 및 검증된 해설 접기`
-                      : `▼ 관련 선지(${card.selectedCount}개) 원문 및 검증된 해설 확인`}
+                      ? `▲ 관련 선지(${card.selectedCount}개) 원문 및 판단 근거 접기`
+                      : `▼ 관련 선지(${card.selectedCount}개) 원문·출처·자기보고·해설 근거 확인`}
                   </span>
                 </button>
 
@@ -237,7 +277,7 @@ export function AnalysisReportStep({
                                 : '틀린 선지 (X)'}
                             </span>
                             <span className="student-reason-note">
-                              나의 기록: {reasonText}
+                              학생 자기보고: {reasonText}
                             </span>
                           </div>
 
@@ -251,13 +291,16 @@ export function AnalysisReportStep({
                             <div className="expanded-rate-badges">
                               {opt.correctAnswerNumber !== undefined && (
                                 <span className="rate-pill">
-                                  문항 정답: {CIRCLE_NUMS[opt.correctAnswerNumber - 1]}
+                                  문항 정답:{' '}
+                                  {CIRCLE_NUMS[opt.correctAnswerNumber - 1]}
                                 </span>
                               )}
                               {opt.questionWrongRate !== undefined && (
                                 <span className="rate-pill rate-pill-warn">
                                   문항 오답률 {opt.questionWrongRate}%
-                                  {opt.wrongRateRank ? ` (TOP ${opt.wrongRateRank})` : ''}
+                                  {opt.wrongRateRank
+                                    ? ` (TOP ${opt.wrongRateRank})`
+                                    : ''}
                                 </span>
                               )}
                               {opt.optionChoiceRate !== undefined && (
@@ -267,18 +310,20 @@ export function AnalysisReportStep({
                               )}
                               {opt.topTrapChoice !== undefined && (
                                 <span className="rate-pill">
-                                  최다 오답 함정: {CIRCLE_NUMS[opt.topTrapChoice - 1]}
+                                  최다 오답 함정:{' '}
+                                  {CIRCLE_NUMS[opt.topTrapChoice - 1]}
                                 </span>
                               )}
                             </div>
                           )}
 
                           <div className="expanded-explanation-box">
-                            <strong>핵심 해설:</strong> {opt.explanation}
+                            <strong>검증된 해설 판단 근거:</strong>{' '}
+                            {opt.explanation}
                           </div>
 
                           <div className="expanded-source-footer">
-                            출처: {opt.source} · 주제: {opt.questionTopic}
+                            문항 출처: {opt.source} · 주제: {opt.questionTopic}
                           </div>
                         </div>
                       );
