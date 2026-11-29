@@ -81,9 +81,9 @@ export function App() {
     loadReviewLogs()
   );
 
-  // 3. 현재 뷰('analyzer' | 'mypage'), 단계 및 AI 분석 리포트 상태
-  const [activeView, setActiveView] = useState<'analyzer' | 'mypage'>(
-    'analyzer'
+  // 3. 현재 뷰('home' | 'analyzer' | 'mypage'), 단계 및 AI 분석 리포트 상태
+  const [activeView, setActiveView] = useState<'home' | 'analyzer' | 'mypage'>(
+    'home'
   );
   const [step, setStep] = useState<WorkflowStep>('step1_omr');
   const [analyzeMode, setAnalyzeMode] = useState<'mock' | 'api'>(() =>
@@ -185,7 +185,7 @@ export function App() {
       {
         qNum: 12,
         optNum: 2,
-        reason: 'confused_phrasing',
+        reason: 'missed_condition',
         custom: '',
       },
       {
@@ -197,8 +197,8 @@ export function App() {
       {
         qNum: 15,
         optNum: 2,
-        reason: 'custom',
-        custom: '롤스와 노직의 분배 기준과 조건 표현이 자꾸 헷갈려요.',
+        reason: 'hard_to_apply',
+        custom: '',
       },
       {
         qNum: 15,
@@ -209,7 +209,7 @@ export function App() {
       {
         qNum: 19,
         optNum: 2,
-        reason: 'unknown_concept',
+        reason: 'forgot_recall',
         custom: '',
       },
     ];
@@ -338,208 +338,220 @@ export function App() {
   return (
     <div className="omr-app-container">
       {/* ================================================================= */}
-      {/* 상단 헤더: 서비스 로고, 한 줄 소개, 모의고사 회차 선택, AI 모드 스위치 */}
+      {/* 단순한 상단 헤더: 좌측 '선지로그' 텍스트 로고 / 우측 '홈' · '내 기록' */}
       {/* ================================================================= */}
       <header className="omr-global-header">
         <div className="omr-header-inner">
           <div className="omr-brand-row">
-            <div
-              className="omr-logo-group"
-              onClick={() => setStep('step1_omr')}
+            <button
+              type="button"
+              className="omr-text-logo-btn"
+              onClick={() => setActiveView('home')}
             >
-              <span className="omr-logo-mark">OMR</span>
-              <div>
-                <div className="omr-brand-title">
-                  선지로그 <span className="omr-brand-sub">SeonjiLog</span>
-                </div>
-                <p className="omr-brand-tagline">
-                  모의고사에서 헷갈린 선지만 체크하면, AI가 공통 개념을 분석하고 지금 무엇을 복습해야 할지 한 페이지로 정리해 줍니다.
-                </p>
-              </div>
-            </div>
+              선지로그
+            </button>
 
-            <div className="omr-header-right-actions">
-              {/* 상단 주요 탭 전환: 오답 분석 vs 마이페이지 */}
-              <div className="top-view-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeView === 'analyzer'}
-                  className={`top-view-tab-btn ${
-                    activeView === 'analyzer' ? 'active' : ''
-                  }`}
-                  onClick={() => setActiveView('analyzer')}
-                >
-                  모의고사 오답 분석
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeView === 'mypage'}
-                  className={`top-view-tab-btn ${
-                    activeView === 'mypage' ? 'active' : ''
-                  }`}
-                  onClick={() => setActiveView('mypage')}
-                >
-                  <span>마이페이지 · 취약 개념</span>
+            <nav className="top-view-tabs" aria-label="주요 메뉴">
+              <button
+                type="button"
+                className={`top-view-tab-btn ${
+                  activeView === 'home' || activeView === 'analyzer'
+                    ? 'active'
+                    : ''
+                }`}
+                onClick={() => setActiveView('home')}
+              >
+                홈
+              </button>
+              <button
+                type="button"
+                className={`top-view-tab-btn ${
+                  activeView === 'mypage' ? 'active' : ''
+                }`}
+                onClick={() => setActiveView('mypage')}
+              >
+                <span>내 기록</span>
+                {totalAccumulatedCount + reviewLogs.length > 0 && (
                   <span className="mypage-count-pill">
-                    {totalAccumulatedCount}
+                    {reviewLogs.length > 0
+                      ? reviewLogs.length
+                      : totalAccumulatedCount}
                   </span>
-                </button>
-              </div>
-
-              {/* Mock 데모 모드 / GPT API 연동 모드 전환 */}
-              <div className="omr-mode-switcher">
-                <span className="mode-switcher-label">분석 엔진:</span>
-                <button
-                  type="button"
-                  className={`mode-pill-btn ${
-                    analyzeMode === 'mock' ? 'active' : ''
-                  }`}
-                  onClick={() => handleChangeAnalyzeMode('mock')}
-                >
-                  Mock 데모 (기본)
-                </button>
-                <button
-                  type="button"
-                  className={`mode-pill-btn ${
-                    analyzeMode === 'api' ? 'active' : ''
-                  }`}
-                  onClick={() => handleChangeAnalyzeMode('api')}
-                >
-                  GPT API (/api/analyze)
-                </button>
-              </div>
-            </div>
+                )}
+              </button>
+            </nav>
           </div>
 
           {activeView === 'analyzer' && (
-            <>
-              {/* 모의고사 선택 바: 학년도 / 시험 회차 / 과목 */}
-              <div className="omr-exam-selector-bar">
-            <div className="exam-select-item">
-              <label htmlFor="select-year">학년도</label>
-              <select
-                id="select-year"
-                value={selectedYear}
-                onChange={(e) => {
-                  setSelectedYear(Number(e.target.value));
-                  setStep('step1_omr');
-                }}
-              >
-                {availableYears.map((yr) => (
-                  <option key={yr} value={yr}>
-                    {yr}학년도
-                  </option>
-                ))}
-              </select>
+            <div className="analyzer-subbar">
+              <div className="selected-exam-context-bar">
+                <span className="context-exam-label">
+                  {currentExam.academicYear}학년도 {currentExam.examType} ·{' '}
+                  {currentExam.subject}
+                </span>
+                <button
+                  type="button"
+                  className="btn-change-exam-link"
+                  onClick={() => setActiveView('home')}
+                >
+                  시험 바꾸기
+                </button>
+              </div>
+
+              <nav className="omr-step-nav" aria-label="오답 분석 단계">
+                <button
+                  type="button"
+                  className={`step-nav-tab ${
+                    step === 'step1_omr' ? 'active' : 'done'
+                  }`}
+                  onClick={() => setStep('step1_omr')}
+                >
+                  <span className="tab-step-num">1</span>
+                  <span>OMR 선지 체크</span>
+                  <span className="tab-count-badge">
+                    {selectedOptions.length}개
+                  </span>
+                </button>
+
+                <span className="step-nav-arrow">→</span>
+
+                <button
+                  type="button"
+                  className={`step-nav-tab ${
+                    step === 'step2_reason'
+                      ? 'active'
+                      : report
+                      ? 'done'
+                      : ''
+                  }`}
+                  disabled={selectedOptions.length === 0}
+                  onClick={() => setStep('step2_reason')}
+                >
+                  <span className="tab-step-num">2</span>
+                  <span>헷갈린 이유</span>
+                </button>
+
+                <span className="step-nav-arrow">→</span>
+
+                <button
+                  type="button"
+                  className={`step-nav-tab ${
+                    step === 'step3_report' ? 'active' : ''
+                  }`}
+                  disabled={!report || selectedOptions.length === 0}
+                  onClick={() => {
+                    if (report) setStep('step3_report');
+                  }}
+                >
+                  <span className="tab-step-num">3</span>
+                  <span>복습 리포트</span>
+                </button>
+              </nav>
             </div>
-
-            <div className="exam-select-item">
-              <label htmlFor="select-exam-type">시험 회차</label>
-              <select
-                id="select-exam-type"
-                value={selectedExamType}
-                onChange={(e) => {
-                  setSelectedExamType(
-                    e.target.value as '6월 모의평가' | '9월 모의평가' | '수능'
-                  );
-                  setStep('step1_omr');
-                }}
-              >
-                <option value="6월 모의평가">6월 모의평가</option>
-                <option value="9월 모의평가">9월 모의평가</option>
-                <option value="수능">수능</option>
-              </select>
-            </div>
-
-            <div className="exam-select-item">
-              <label htmlFor="select-subject">과목</label>
-              <select
-                id="select-subject"
-                value={selectedSubject}
-                onChange={(e) => {
-                  setSelectedSubject(e.target.value);
-                  setStep('step1_omr');
-                }}
-              >
-                {subjects.map((subj) => (
-                  <option
-                    key={subj.id}
-                    value={subj.id}
-                    disabled={!subj.isAvailable}
-                  >
-                    {subj.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="exam-current-summary">
-              <span className="exam-summary-title">{currentExam.title}</span>
-            </div>
-          </div>
-
-          {/* 간결한 3화면 단계 네비게이션 */}
-          <nav className="omr-step-nav" aria-label="오답 분석 단계">
-            <button
-              type="button"
-              className={`step-nav-tab ${
-                step === 'step1_omr' ? 'active' : 'done'
-              }`}
-              onClick={() => setStep('step1_omr')}
-            >
-              <span className="tab-step-num">1</span>
-              <span>화면 1 · OMR형 선지 체크</span>
-              <span className="tab-count-badge">{selectedOptions.length}개</span>
-            </button>
-
-            <span className="step-nav-arrow">→</span>
-
-            <button
-              type="button"
-              className={`step-nav-tab ${
-                step === 'step2_reason'
-                  ? 'active'
-                  : report
-                  ? 'done'
-                  : ''
-              }`}
-              disabled={selectedOptions.length === 0}
-              onClick={() => setStep('step2_reason')}
-            >
-              <span className="tab-step-num">2</span>
-              <span>화면 2 · 헷갈린 이유 선택</span>
-            </button>
-
-            <span className="step-nav-arrow">→</span>
-
-            <button
-              type="button"
-              className={`step-nav-tab ${
-                step === 'step3_report' ? 'active' : ''
-              }`}
-              disabled={!report || selectedOptions.length === 0}
-              onClick={() => {
-                if (report) setStep('step3_report');
-              }}
-            >
-              <span className="tab-step-num">3</span>
-              <span>화면 3 · AI 오답 압축 리포트</span>
-            </button>
-          </nav>
-            </>
           )}
         </div>
       </header>
 
       {/* ================================================================= */}
-      {/* 메인 화면 영역: 현재 뷰 및 스텝 렌더링                             */}
+      {/* 메인 화면 영역: 홈 / 분석(STEP 1~3) / 내 기록                      */}
       {/* ================================================================= */}
       <main className="omr-main-workspace">
         {errorMsg && <div className="global-error-banner">{errorMsg}</div>}
 
-        {activeView === 'mypage' ? (
+        {activeView === 'home' && (
+          <section className="minimal-home-container">
+            <div className="minimal-home-hero">
+              <h1 className="minimal-home-title">선지로그.</h1>
+              <p className="minimal-home-tagline">
+                선지는 헷갈렸어도, 복습은 명확하게.
+              </p>
+            </div>
+
+            <div className="home-exam-select-card">
+              <div className="home-select-grid">
+                <div className="home-select-field">
+                  <label htmlFor="select-year">학년도</label>
+                  <select
+                    id="select-year"
+                    value={selectedYear}
+                    onChange={(e) => {
+                      setSelectedYear(Number(e.target.value));
+                      setReport(null);
+                    }}
+                  >
+                    {availableYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}학년도
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="home-select-field">
+                  <label htmlFor="select-exam-type">시험 회차</label>
+                  <select
+                    id="select-exam-type"
+                    value={selectedExamType}
+                    onChange={(e) => {
+                      setSelectedExamType(
+                        e.target.value as
+                          | '6월 모의평가'
+                          | '9월 모의평가'
+                          | '수능'
+                      );
+                      setReport(null);
+                    }}
+                  >
+                    <option value="6월 모의평가">6월 모의평가</option>
+                    <option value="9월 모의평가">9월 모의평가</option>
+                    <option value="수능">수능</option>
+                  </select>
+                </div>
+
+                <div className="home-select-field">
+                  <label htmlFor="select-subject">과목</label>
+                  <select
+                    id="select-subject"
+                    value={selectedSubject}
+                    onChange={(e) => {
+                      setSelectedSubject(e.target.value);
+                      setReport(null);
+                    }}
+                  >
+                    {subjects.map((subj) => (
+                      <option
+                        key={subj.id}
+                        value={subj.id}
+                        disabled={!subj.isAvailable}
+                      >
+                        {subj.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="home-card-footer">
+                <span className="home-selected-exam-meta">
+                  {currentExam.title}
+                </span>
+                <button
+                  type="button"
+                  className="btn-primary-large"
+                  onClick={() => {
+                    setActiveView('analyzer');
+                    setStep('step1_omr');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                >
+                  선지 체크 시작하기 →
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {activeView === 'mypage' && (
           <MyPageView
             inputsMap={inputsMap}
             completedConceptsMap={completedConceptsMap}
@@ -548,8 +560,10 @@ export function App() {
             onUncheckOption={handleToggleOption}
             onClearAllHistory={handleClearAllHistory}
           />
-        ) : (
-          <>
+        )}
+
+        {activeView === 'analyzer' && (
+          <div>
             {step === 'step1_omr' && (
               <OmrCheckStep
                 examOptions={examOptions}
@@ -604,9 +618,32 @@ export function App() {
                 }}
               />
             )}
-          </>
+          </div>
         )}
       </main>
+
+      {/* 하단 작은 개발자 설정 영역 (Mock / GPT API 전환) */}
+      <footer className="dev-settings-footer">
+        <div className="dev-settings-inner">
+          <span className="dev-settings-label">개발자 설정 (AI 엔진):</span>
+          <div className="dev-mode-toggle">
+            <button
+              type="button"
+              className={`dev-mode-btn ${analyzeMode === 'mock' ? 'active' : ''}`}
+              onClick={() => handleChangeAnalyzeMode('mock')}
+            >
+              Mock 데모
+            </button>
+            <button
+              type="button"
+              className={`dev-mode-btn ${analyzeMode === 'api' ? 'active' : ''}`}
+              onClick={() => handleChangeAnalyzeMode('api')}
+            >
+              GPT API (/api/analyze)
+            </button>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

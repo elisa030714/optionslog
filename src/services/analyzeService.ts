@@ -8,6 +8,7 @@ import type {
   AnalysisReportResult,
   ConceptAnalysisCard,
   ConceptComparisonPair,
+  DifficultyReasonCode,
   OmrOptionData,
   ReflectionFeedback,
   StudentOptionInput,
@@ -341,6 +342,40 @@ function findGroundedComparison(
   return {};
 }
 
+function buildAdaptiveQuestion(params: {
+  reasonCode: DifficultyReasonCode;
+  conceptName: string;
+  options: OmrOptionData[];
+  comparisonPair?: ConceptComparisonPair;
+  customTexts: string[];
+}): string {
+  const { reasonCode, conceptName, options, comparisonPair, customTexts } = params;
+  const firstOpt = options[0];
+
+  switch (reasonCode) {
+    case 'forgot_recall':
+      return `이 선지(${firstOpt.questionNumber}번)를 보았을 때 가장 먼저 떠오르는 사상가 이름이나 핵심 단어는 무엇인가요?`;
+    case 'unknown_meaning':
+      return `지금 알고 있는 선에서 '${conceptName}'이(가) 무슨 뜻이라고 생각하는지 내 말로 설명해 볼까요?`;
+    case 'confused_similar':
+      return comparisonPair
+        ? `${comparisonPair.conceptAName.split(' (')[0]}와 ${comparisonPair.conceptBName.split(' (')[0]}는 무엇을 기준으로 판단이 갈릴까요?`
+        : `이 선지와 헷갈리기 쉬운 다른 사상가나 개념은 무엇이고, 어떤 점이 다를까요?`;
+    case 'hard_to_apply':
+      return `이 선지 문장의 어느 부분에 '${conceptName}'을(를) 대입해 보면 맞고 틀림이 보일까요?`;
+    case 'unsure_evidence':
+      return `처음에 이 선지를 맞다고(O) 생각했나요, 틀리다고(X) 생각했나요? 그렇게 판단한 이유도 적어주세요.`;
+    case 'missed_condition':
+      return `이 선지 원문에서 정오 판단을 바꾸는 핵심 조건이나 표현은 어느 부분이라고 생각하나요?`;
+    case 'custom':
+      return customTexts[0]
+        ? `남겨주신 고민("${customTexts[0]}")과 관련해, 지금 이 선지에서 가장 먼저 짚어야 할 핵심은 무엇이라고 생각하나요?`
+        : `이 선지에서 가장 헷갈렸던 부분에 대해 현재 내가 이해한 내용을 한두 문장으로 적어볼까요?`;
+    default:
+      return `이 선지가 맞는지 틀리는지 판단할 때 가장 중요한 기준은 무엇일까요?`;
+  }
+}
+
 /**
  * [Mock Mode 분석 생성기]
  * 실제 기출 데이터와 학생 자기보고를 바탕으로 5대 리포트 요소를 생성합니다.
@@ -438,9 +473,41 @@ export function buildMockConceptCards(
         ? `이 선지에 쓰인 '${actualQualifiers.join(', ')}' 같은 범위 표현이 '${concreteKeywords}'의 입장과 어긋나지 않는지 먼저 확인하세요.`
         : `이 선지가 '${concreteKeywords}'의 실제 주장(${options[0].questionTopic})과 일치하는지, 다른 사상가의 입장이 섞이지 않았는지 확인하세요.`);
 
-    const selfReflectQuestion = comparisonPair
-      ? `${comparisonPair.conceptAName.split(' (')[0]}와 ${comparisonPair.conceptBName.split(' (')[0]}는 무엇을 기준으로 판단할까요?`
-      : `이 선지의 정오를 판단할 때 '${conceptName}'에서 가장 중요한 조건은 무엇일까요?`;
+    // 대표 선택 이유 산출 (직접 입력 > 가장 많이 선택된 이유 > 미선택)
+    let primaryReasonCode: DifficultyReasonCode = '';
+    const customInput = studentInputs.find(
+      (i) => i.difficultyReason === 'custom' && i.customReason.trim().length > 0
+    );
+    if (customInput) {
+      primaryReasonCode = 'custom';
+    } else {
+      const codeFreq = new Map<DifficultyReasonCode, number>();
+      for (const inp of studentInputs) {
+        if (inp.difficultyReason) {
+          codeFreq.set(
+            inp.difficultyReason,
+            (codeFreq.get(inp.difficultyReason) ?? 0) + 1
+          );
+        }
+      }
+      let bestCode: DifficultyReasonCode = '';
+      let bestFreq = 0;
+      for (const [c, cnt] of codeFreq.entries()) {
+        if (cnt > bestFreq) {
+          bestCode = c;
+          bestFreq = cnt;
+        }
+      }
+      primaryReasonCode = bestCode;
+    }
+
+    const selfReflectQuestion = buildAdaptiveQuestion({
+      reasonCode: primaryReasonCode,
+      conceptName,
+      options,
+      comparisonPair,
+      customTexts,
+    });
 
     // 4. 종합 복습 포인트 & 자기보고 반영 설명
     const reviewPoint = comparisonPair
@@ -480,6 +547,8 @@ export function buildMockConceptCards(
       singleConceptCriterion,
       nextCheckQuestion,
       selfReflectQuestion,
+      primaryReasonCode,
+      customReasonTexts: customTexts,
       needsFurtherCheck,
       reviewPoint,
       recommendationReason,
@@ -511,11 +580,16 @@ function computeLearningInsight(
   const similarCount = selectedInputs.filter(
     (i) => i.difficultyReason === 'confused_similar'
   ).length;
-  const phrasingCount = selectedInputs.filter(
-    (i) => i.difficultyReason === 'confused_phrasing'
+  const conditionCount = selectedInputs.filter(
+    (i) => i.difficultyReason === 'missed_condition'
   ).length;
-  const unknownCount = selectedInputs.filter(
-    (i) => i.difficultyReason === 'unknown_concept'
+  const meaningOrRecallCount = selectedInputs.filter(
+    (i) =>
+      i.difficultyReason === 'unknown_meaning' ||
+      i.difficultyReason === 'forgot_recall'
+  ).length;
+  const applyCount = selectedInputs.filter(
+    (i) => i.difficultyReason === 'hard_to_apply'
   ).length;
   const hasAnySelfReport = selectedInputs.some(
     (i) => Boolean(i.difficultyReason) || i.customReason.trim().length > 0
@@ -528,12 +602,15 @@ function computeLearningInsight(
   } else if (similarCount >= 2 || (similarCount >= 1 && topCard?.comparisonPair)) {
     learningInsight =
       '이번에는 비슷한 개념의 판단 기준을 구별하는 연습이 필요해요.';
-  } else if (phrasingCount >= 2) {
+  } else if (conditionCount >= 2) {
     learningInsight =
       '개념 자체보다 선지의 조건과 표현을 확인하는 연습이 필요해 보여요.';
-  } else if (unknownCount >= 2) {
+  } else if (applyCount >= 2) {
     learningInsight =
-      '기초 개념의 핵심 원리를 먼저 정리한 뒤 선지 표현에 적용해 보면 좋아요.';
+      '알고 있는 개념을 실제 선지 문장에 연결해 판단하는 연습을 해보면 좋아요.';
+  } else if (meaningOrRecallCount >= 2) {
+    learningInsight =
+      '핵심 개념의 뜻과 키워드를 먼저 떠올린 뒤 선지를 읽어보면 좋아요.';
   } else if (hasAnySelfReport && selectedOptions.length >= 2) {
     learningInsight =
       '내가 헷갈렸던 이유를 떠올리며 핵심 판단 기준을 한 문장으로 정리해 보세요.';
@@ -801,7 +878,32 @@ export async function compareStudentReflection(params: {
       ? `${card.comparisonPair.decisiveCriterion}`
       : relatedOptions[0]?.explanation ?? card.reviewPoint;
 
-    const toSupplement = `[데모용 예시 피드백] 검증된 해설을 기준으로 볼 때, '${coreEvidence}' 부분을 함께 연결해 정리하면 더 정확해집니다.`;
+    let toSupplement = '';
+    switch (card.primaryReasonCode) {
+      case 'forgot_recall':
+        toSupplement = `[데모용 예시 피드백] 기억에서 빠진 핵심 키워드를 다시 짚어보면, '${coreEvidence}' 부분이 이 문제의 열쇠입니다.`;
+        break;
+      case 'unknown_meaning':
+        toSupplement = `[데모용 예시 피드백] 개념의 뜻을 쉽게 정리하면 '${relatedOptions[0]?.explanation ?? coreEvidence}'라는 의미예요.`;
+        break;
+      case 'confused_similar':
+        toSupplement = `[데모용 예시 피드백] 두 개념을 나눌 때는 '${coreEvidence}' 기준으로 대조해 보면 섞이지 않아요.`;
+        break;
+      case 'hard_to_apply':
+        toSupplement = `[데모용 예시 피드백] 선지 문장의 '${relatedOptions[0]?.questionTopic ?? card.conceptName}' 단서에 '${coreEvidence}' 원리를 대입해 보면 정오가 갈립니다.`;
+        break;
+      case 'unsure_evidence':
+        toSupplement = `[데모용 예시 피드백] 이 선지는 '${relatedOptions[0]?.correctJudgment ? '옳은 선지(O)' : '틀린 선지(X)'}'이며, 검증된 핵심 근거는 '${relatedOptions[0]?.explanation ?? coreEvidence}'입니다.`;
+        break;
+      case 'missed_condition':
+        toSupplement = `[데모용 예시 피드백] 선지 원문에서 놓치기 쉬운 조건과 관련해, '${relatedOptions[0]?.explanation ?? coreEvidence}' 부분을 꼭 확인해야 합니다.`;
+        break;
+      case 'custom':
+        toSupplement = `[데모용 예시 피드백] 남기신 메모를 기준으로 볼 때, '${coreEvidence}' 부분을 함께 연결해 정리하면 더 명확해집니다.`;
+        break;
+      default:
+        toSupplement = `[데모용 예시 피드백] 검증된 해설을 기준으로 볼 때, '${coreEvidence}' 부분을 함께 연결해 정리하면 더 정확해집니다.`;
+    }
 
     const nextCriterion = card.nextCheckQuestion;
 
@@ -828,6 +930,8 @@ export async function compareStudentReflection(params: {
         examId,
         conceptName: card.conceptName,
         relatedOptionIds: card.relatedOptionIds,
+        primaryReasonCode: card.primaryReasonCode,
+        customReasonTexts: card.customReasonTexts,
         studentExplanation: cleanText,
         comparisonPair: card.comparisonPair ?? null,
         options: relatedOptions.map((o) => ({

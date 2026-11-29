@@ -43,6 +43,8 @@ interface VercelRequest {
     // compare_reflection 전용 필드
     conceptName?: string;
     relatedOptionIds?: string[];
+    primaryReasonCode?: string;
+    customReasonTexts?: string[];
     studentExplanation?: string;
     comparisonPair?: unknown;
     options?: AnalyzeOptionPayload[];
@@ -122,6 +124,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     buckets,
     conceptName,
     relatedOptionIds,
+    primaryReasonCode = '',
+    customReasonTexts = [],
     studentExplanation,
     comparisonPair,
     options,
@@ -153,9 +157,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const comparePrompt = `당신은 수능 사회탐구(생활과 윤리) 메타인지 학습 코치 '선지로그 AI'입니다.
-학생이 AI 설명을 보기 전에 스스로 작성한 개념 설명을 아래 검증된 선지·해설 데이터와 비교해 짧고 정확하게 피드백하세요.
+학생이 AI 설명을 보기 전에 스스로 작성한 개념 설명(studentExplanation)을 아래 검증된 선지·해설 데이터와 비교해 짧고 정확하게 피드백하세요.
 
-[원칙]
+[학생이 선택한 어려움 유형(primaryReasonCode)별 적응형 피드백 전략]
+- forgot_recall(기억 안 남): 학생이 떠올린 단어 중 맞는 부분을 확인하고, 기억에서 빠진 핵심 개념을 짧게 상기·보완하세요.
+- unknown_meaning(개념 뜻 모름): 쉬운 정의와 구체적 예시로 개념을 설명하고, 부정확한 이해를 교정하세요.
+- confused_similar(비슷한 개념 혼동): 실제 관련된 두 개념/사상가의 공통점과 결정적 차이를 비교해 구별 기준을 주세요.
+- hard_to_apply(적용 어려움): 선지 원문의 실제 단서와 개념을 단계적으로 연결해 판단 과정을 설명하세요.
+- unsure_evidence(근거 불확실): 학생의 O/X 판단과 이유를 검증된 해설의 핵심 근거와 비교해 명확히 설명하세요.
+- missed_condition(조건·표현 놓침): 선지 원문에서 판단을 가르는 핵심 조건·표현을 짚고 왜 중요한지 설명하세요.
+- custom(직접 입력): customReasonTexts에 적힌 학생의 구체적 고민에 직접 답하며 피드백하세요.
+
+[엄격한 원칙]
 1. 학생 설명에서 실제로 검증된 해설과 일치하는 정확한 내용만 wellUnderstood로 인정하세요. 정확한 부분이 없으면 억지로 칭찬하지 말고 "작성한 내용에서는 핵심 조건이 아직 명확히 확인되지 않습니다."처럼 중립적으로 작성하세요.
 2. 빠뜨린 조건, 혼동한 개념, 부정확한 표현은 toSupplement에 구체적으로 안내하세요.
 3. 제공된 선지·해설에 없는 근거는 절대 지어내지 마세요.
@@ -188,6 +201,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                 role: 'user',
                 content: JSON.stringify({
                   conceptName,
+                  primaryReasonCode,
+                  customReasonTexts,
                   studentExplanation: studentExplanation.slice(0, 300),
                   comparisonPair,
                   options,

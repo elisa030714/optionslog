@@ -2170,6 +2170,274 @@ input {
 }
 
 /* =========================================================================
+   Minimal Home Screen, Simplified Header, Custom Dropdown & Dev Footer
+   ========================================================================= */
+.omr-text-logo-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--navy-950);
+  letter-spacing: -0.02em;
+  cursor: pointer;
+}
+
+.analyzer-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-light);
+}
+
+.selected-exam-context-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.context-exam-label {
+  font-weight: 700;
+  color: var(--navy-900);
+}
+
+.btn-change-exam-link {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0;
+}
+
+.minimal-home-container {
+  max-width: 720px;
+  margin: 48px auto 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.minimal-home-hero {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.minimal-home-title {
+  font-size: 46px;
+  font-weight: 800;
+  color: var(--navy-950);
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+
+.minimal-home-tagline {
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.home-exam-select-card {
+  background-color: var(--bg-white);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 26px 28px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.home-select-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+
+.home-select-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.home-select-field label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.home-select-field select {
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-ivory);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--navy-950);
+}
+
+.home-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-light);
+}
+
+.home-selected-exam-meta {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+/* Custom Reason Dropdown with Auxiliary Example Sentences */
+.custom-dropdown-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.reason-dropdown-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-white);
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.reason-dropdown-trigger.has-value {
+  border-color: var(--navy-800);
+  background-color: #f8faff;
+  color: var(--navy-950);
+}
+
+.dropdown-caret {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.reason-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 40;
+  list-style: none;
+  padding: 6px;
+  margin: 0;
+  background-color: var(--bg-white);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.reason-menu-item {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.reason-menu-item:hover {
+  background-color: var(--bg-ivory);
+}
+
+.reason-menu-item.selected {
+  background-color: var(--navy-50);
+}
+
+.menu-item-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--navy-950);
+}
+
+.menu-item-example {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+/* Developer Settings Footer */
+.dev-settings-footer {
+  border-top: 1px solid var(--border-light);
+  padding: 14px 24px;
+  background-color: var(--bg-ivory);
+}
+
+.dev-settings-inner {
+  max-width: 1040px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.dev-settings-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.dev-mode-toggle {
+  display: inline-flex;
+  background-color: var(--bg-subtle);
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  gap: 2px;
+}
+
+.dev-mode-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 9px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.dev-mode-btn.active {
+  background-color: var(--bg-white);
+  color: var(--navy-900);
+  box-shadow: var(--shadow-xs);
+}
+
+@media (max-width: 780px) {
+  .home-select-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .minimal-home-title {
+    font-size: 36px;
+  }
+}
+
+/* =========================================================================
    Bottom Action Bar & Common Buttons
    ========================================================================= */
 .omr-bottom-action-bar {

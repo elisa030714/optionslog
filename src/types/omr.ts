@@ -8,28 +8,59 @@
  * 3. ConceptAnalysisCard: AI가 공통 개념별로 압축한 복습 리포트 항목
  */
 
-/** 드롭다운에서 선택 가능한 6가지 헷갈린 이유 코드 */
+/** 드롭다운에서 선택 가능한 7가지 헷갈린 이유 코드 */
 export type DifficultyReasonCode =
   | ''
-  | 'unknown_concept'     // 1. 개념 자체를 몰랐어요.
-  | 'confused_similar'    // 2. 비슷한 개념과 헷갈렸어요.
-  | 'confused_phrasing'   // 3. 선지의 표현이 헷갈렸어요.
-  | 'unsure_evidence'     // 4. 알고 있었지만 근거가 확실하지 않았어요.
-  | 'dont_know_why'       // 5. 왜 헷갈렸는지 모르겠어요.
-  | 'custom';             // 6. 직접 입력하기
+  | 'forgot_recall'       // 1. 배운 내용이 기억나지 않았어요.
+  | 'unknown_meaning'     // 2. 개념의 뜻을 잘 모르겠어요.
+  | 'confused_similar'    // 3. 비슷한 개념이 헷갈렸어요.
+  | 'hard_to_apply'       // 4. 개념을 선지에 적용하기 어려웠어요.
+  | 'unsure_evidence'     // 5. 맞고 틀린 근거가 불확실했어요.
+  | 'missed_condition'    // 6. 중요한 조건이나 표현을 놓쳤어요.
+  | 'custom';             // 7. 직접 입력하기
 
 export interface DifficultyReasonMeta {
   code: Exclude<DifficultyReasonCode, ''>;
   label: string;
+  example: string; // 선택 메뉴 안에서만 보여주는 짧은 보조 문장
 }
 
 export const DIFFICULTY_REASON_OPTIONS: DifficultyReasonMeta[] = [
-  { code: 'unknown_concept', label: '개념 자체를 몰랐어요.' },
-  { code: 'confused_similar', label: '비슷한 개념과 헷갈렸어요.' },
-  { code: 'confused_phrasing', label: '선지의 표현이 헷갈렸어요.' },
-  { code: 'unsure_evidence', label: '알고 있었지만 근거가 확실하지 않았어요.' },
-  { code: 'dont_know_why', label: '왜 헷갈렸는지 모르겠어요.' },
-  { code: 'custom', label: '직접 입력하기' },
+  {
+    code: 'forgot_recall',
+    label: '배운 내용이 기억나지 않았어요.',
+    example: '예: 분명 공부했는데 시험에서는 생각이 안 났어요.',
+  },
+  {
+    code: 'unknown_meaning',
+    label: '개념의 뜻을 잘 모르겠어요.',
+    example: '예: 용어는 익숙한데 무슨 의미인지 설명하기 어려워요.',
+  },
+  {
+    code: 'confused_similar',
+    label: '비슷한 개념이 헷갈렸어요.',
+    example: '예: 두 사상가의 주장이 자꾸 섞여요.',
+  },
+  {
+    code: 'hard_to_apply',
+    label: '개념을 선지에 적용하기 어려웠어요.',
+    example: '예: 개념은 아는데 이 문장이 맞는지 판단이 안 돼요.',
+  },
+  {
+    code: 'unsure_evidence',
+    label: '맞고 틀린 근거가 불확실했어요.',
+    example: '예: 답은 짐작했지만 왜 그런지 설명하기 어려워요.',
+  },
+  {
+    code: 'missed_condition',
+    label: '중요한 조건이나 표현을 놓쳤어요.',
+    example: '예: 다시 보니 판단을 바꾸는 표현을 못 봤어요.',
+  },
+  {
+    code: 'custom',
+    label: '직접 입력하기',
+    example: '내가 겪은 어려움을 자유롭게 적어요.',
+  },
 ];
 
 /**
@@ -112,7 +143,9 @@ export interface ConceptAnalysisCard {
   comparisonPair?: ConceptComparisonPair; // 3. 구별해야 할 핵심 개념 비교 (근거가 있을 때만)
   singleConceptCriterion?: string; // 단일 개념만 확인하면 될 때 핵심 판단 기준
   nextCheckQuestion: string;    // 4. 다음에 선지를 볼 때 확인할 판단 질문
-  selfReflectQuestion: string;  // '내 생각으로 정리해 보기'에서 학생에게 던지는 짧은 질문 1개
+  selfReflectQuestion: string;  // 선택한 이유에 맞춘 AI의 짧은 질문 1개
+  primaryReasonCode: DifficultyReasonCode; // 이 카드의 대표 선택 이유 (적응형 전략 결정)
+  customReasonTexts: string[];  // 학생이 직접 입력한 고민 목록
   needsFurtherCheck: boolean;   // 근거 부족 시 '추가 확인 필요' 표시
   reviewPoint: string;          // 종합 복습 포인트
   recommendationReason: string; // 학생의 자기보고(선택 이유/직접 입력)가 어떻게 반영되었는지 설명
