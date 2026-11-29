@@ -9,10 +9,12 @@ import type {
   ConceptAnalysisCard,
   ConceptComparisonPair,
   OmrOptionData,
+  ReflectionFeedback,
   StudentOptionInput,
 } from '../types/omr';
 import {
   getDifficultyReasonLabel,
+  getOmrOptionById,
   getOptionsByExamId,
 } from '../utils/omrStorage';
 
@@ -428,6 +430,10 @@ export function buildMockConceptCards(
         ? `이 선지에 포함된 한정 표현('모든', '반드시', '오직', '~만')이 사상가의 예외·조건과 어긋나지 않는가?`
         : `이 선지가 제시하는 조건이 '${conceptName}'의 핵심 원리(${uniqueTopics[0]})에 부합하는가?`);
 
+    const selfReflectQuestion = comparisonPair
+      ? `${comparisonPair.conceptAName.split(' (')[0]}와 ${comparisonPair.conceptBName.split(' (')[0]}는 무엇을 기준으로 판단할까요?`
+      : `이 선지의 정오를 판단할 때 '${conceptName}'에서 가장 중요한 조건은 무엇일까요?`;
+
     // 4. 종합 복습 포인트 & 자기보고 반영 설명
     const reviewPoint = comparisonPair
       ? `${comparisonPair.decisiveCriterion} — 위 기준을 중심으로 ${options.map((o) => `${o.questionNumber}번`).join(', ')} 해설을 대조해 보세요.`
@@ -465,12 +471,82 @@ export function buildMockConceptCards(
       comparisonPair,
       singleConceptCriterion,
       nextCheckQuestion,
+      selfReflectQuestion,
       needsFurtherCheck,
       reviewPoint,
       recommendationReason,
       priorityLabel,
     };
   });
+}
+
+/**
+ * [STEP 3 상단] 실제 선택 선지와 자기보고 데이터를 바탕으로 의미 있는 학습 인사이트 1문장과
+ * 가장 먼저 확인할 개념 선정 이유를 계산합니다.
+ */
+function computeLearningInsight(
+  buckets: GroupedConceptBucket[],
+  cards: ConceptAnalysisCard[],
+  selectedOptions: OmrOptionData[],
+  inputsMap: Record<string, StudentOptionInput>
+): { learningInsight: string; topPriorityReason: string; repeatedConceptCount: number } {
+  const repeatedConceptCount = buckets.filter(
+    (b) => b.distinctQuestionCount >= 2
+  ).length;
+  const topBucket = buckets[0];
+  const topCard = cards[0];
+
+  const selectedInputs = selectedOptions
+    .map((o) => inputsMap[o.optionId])
+    .filter((i): i is StudentOptionInput => Boolean(i));
+
+  const similarCount = selectedInputs.filter(
+    (i) => i.difficultyReason === 'confused_similar'
+  ).length;
+  const phrasingCount = selectedInputs.filter(
+    (i) => i.difficultyReason === 'confused_phrasing'
+  ).length;
+  const unknownCount = selectedInputs.filter(
+    (i) => i.difficultyReason === 'unknown_concept'
+  ).length;
+  const hasAnySelfReport = selectedInputs.some(
+    (i) => Boolean(i.difficultyReason) || i.customReason.trim().length > 0
+  );
+
+  let learningInsight = '이번에 헷갈렸던 개념을 함께 정리해 볼까요?';
+  if (repeatedConceptCount >= 1) {
+    learningInsight =
+      '여러 문항에서 같은 개념을 반복해서 헷갈렸어요. 공통 판단 기준부터 먼저 잡아볼까요?';
+  } else if (similarCount >= 2 || (similarCount >= 1 && topCard?.comparisonPair)) {
+    learningInsight =
+      '이번에는 비슷한 개념의 판단 기준을 구별하는 연습이 필요해요.';
+  } else if (phrasingCount >= 2) {
+    learningInsight =
+      '개념 자체보다 선지의 조건과 표현을 확인하는 연습이 필요해 보여요.';
+  } else if (unknownCount >= 2) {
+    learningInsight =
+      '기초 개념의 핵심 원리를 먼저 정리한 뒤 선지 표현에 적용해 보면 좋아요.';
+  } else if (hasAnySelfReport && selectedOptions.length >= 2) {
+    learningInsight =
+      '내가 헷갈렸던 이유를 떠올리며 핵심 판단 기준을 한 문장으로 정리해 보세요.';
+  }
+
+  let topPriorityReason = '체크하신 선지 중 가장 먼저 확인해 보면 좋은 주제예요.';
+  if (topBucket) {
+    if (topBucket.distinctQuestionCount >= 2) {
+      topPriorityReason = `서로 다른 문항 ${topBucket.distinctQuestionCount}개에서 관련 선지가 선택되었어요.`;
+    } else if (topBucket.options.length >= 2) {
+      topPriorityReason = `${topBucket.options[0].questionNumber}번 문항에서 ${topBucket.options.length}개 선지가 함께 선택되었어요.`;
+    } else if (
+      topBucket.studentInputs.some(
+        (i) => i.difficultyReason === 'custom' && i.customReason.trim().length > 0
+      )
+    ) {
+      topPriorityReason = '직접 작성해 주신 고민을 바탕으로 먼저 확인하면 좋을 개념이에요.';
+    }
+  }
+
+  return { learningInsight, topPriorityReason, repeatedConceptCount };
 }
 
 let isAnalyzeInFlight = false;
@@ -504,8 +580,15 @@ export async function analyzeConfusedOptions(params: {
 
     if (mode === 'mock') {
       await new Promise((resolve) => setTimeout(resolve, 420));
+      const insight = computeLearningInsight(
+        buckets,
+        baseMockCards,
+        selectedOptions,
+        inputsMap
+      );
       return {
         examId,
+        ...insight,
         totalSelectedOptions: selectedOptions.length,
         totalConceptCount: baseMockCards.length,
         analyzedAt: new Date().toISOString(),
@@ -621,8 +704,16 @@ export async function analyzeConfusedOptions(params: {
       };
     });
 
+    const insight = computeLearningInsight(
+      buckets,
+      verifiedCards,
+      selectedOptions,
+      inputsMap
+    );
+
     return {
       examId,
+      ...insight,
       totalSelectedOptions: selectedOptions.length,
       totalConceptCount: verifiedCards.length,
       analyzedAt: new Date().toISOString(),
@@ -631,11 +722,18 @@ export async function analyzeConfusedOptions(params: {
     };
   } catch (err) {
     const fallbackCards = buildMockConceptCards(buckets);
+    const insight = computeLearningInsight(
+      buckets,
+      fallbackCards,
+      selectedOptions,
+      inputsMap
+    );
     const reason =
       err instanceof Error ? err.message : 'API 연결을 확인할 수 없습니다.';
 
     return {
       examId,
+      ...insight,
       totalSelectedOptions: selectedOptions.length,
       totalConceptCount: fallbackCards.length,
       analyzedAt: new Date().toISOString(),
@@ -645,5 +743,128 @@ export async function analyzeConfusedOptions(params: {
     };
   } finally {
     isAnalyzeInFlight = false;
+  }
+}
+
+/**
+ * [신규 핵심 기능: AI 설명과 비교하기]
+ * 학생이 AI 설명을 보기 전에 작성한 개념 설명(300자 이내)을 검증된 해설·개념 데이터와 비교하여
+ * 3가지 항목(잘 이해한 부분, 보완하면 좋은 부분, 다음 선지에서 확인할 기준)을 반환합니다.
+ */
+export async function compareStudentReflection(params: {
+  examId: string;
+  card: ConceptAnalysisCard;
+  studentExplanation: string;
+  mode: 'mock' | 'api';
+}): Promise<ReflectionFeedback> {
+  const { examId, card, studentExplanation, mode } = params;
+  const cleanText = studentExplanation.trim().slice(0, 300);
+  if (!cleanText) {
+    throw new Error('먼저 자신의 생각을 한두 문장으로 적어주세요.');
+  }
+
+  const relatedOptions = card.relatedOptionIds
+    .map((oid) => getOmrOptionById(oid))
+    .filter((o): o is NonNullable<typeof o> => Boolean(o));
+
+  const buildMockFeedback = (fallbackNotice?: string): ReflectionFeedback => {
+    const evidenceKeywords = Array.from(
+      new Set(
+        relatedOptions.flatMap((o) => [
+          ...(o.thinkers ?? []),
+          ...o.explanation
+            .replace(/[^가-힣a-zA-Z0-9\s]/g, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length >= 2),
+        ])
+      )
+    );
+
+    const matchedTerms = evidenceKeywords.filter(
+      (kw) => cleanText.includes(kw) && kw.length >= 2
+    );
+    const hasReasonableMatch = matchedTerms.length >= 2 && cleanText.length >= 12;
+
+    const wellUnderstood = hasReasonableMatch
+      ? `[데모용 예시 피드백] '${matchedTerms.slice(0, 3).join(', ')}' 등 핵심 개념어를 떠올려 설명한 점이 좋아요.`
+      : `[데모용 예시 피드백] 작성해 주신 내용만으로는 검증된 해설의 핵심 조건이 아직 충분히 드러나지 않았어요.`;
+
+    const coreEvidence = card.comparisonPair
+      ? `${card.comparisonPair.decisiveCriterion}`
+      : relatedOptions[0]?.explanation ?? card.reviewPoint;
+
+    const toSupplement = `[데모용 예시 피드백] 검증된 해설을 기준으로 볼 때, '${coreEvidence}' 부분을 함께 연결해 정리하면 더 정확해집니다.`;
+
+    const nextCriterion = card.nextCheckQuestion;
+
+    return {
+      wellUnderstood,
+      toSupplement,
+      nextCriterion,
+      isMock: true,
+      fallbackNotice,
+    };
+  };
+
+  if (mode === 'mock') {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    return buildMockFeedback();
+  }
+
+  try {
+    const res = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'compare_reflection',
+        examId,
+        conceptName: card.conceptName,
+        relatedOptionIds: card.relatedOptionIds,
+        studentExplanation: cleanText,
+        comparisonPair: card.comparisonPair ?? null,
+        options: relatedOptions.map((o) => ({
+          optionId: o.optionId,
+          questionNumber: o.questionNumber,
+          optionNumber: o.optionNumber,
+          optionText: o.optionText,
+          correctJudgment: o.correctJudgment,
+          explanation: o.explanation,
+          thinkers: o.thinkers ?? [],
+        })),
+      }),
+    });
+
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      const msg =
+        (errJson as { error?: string }).error ||
+        `서버 응답 오류 (HTTP ${res.status})`;
+      throw new Error(msg);
+    }
+
+    const data = (await res.json()) as {
+      wellUnderstood?: string;
+      toSupplement?: string;
+      nextCriterion?: string;
+    };
+
+    if (!data.toSupplement || !data.nextCriterion) {
+      throw new Error('AI 비교 피드백 응답 형식이 올바르지 않습니다.');
+    }
+
+    return {
+      wellUnderstood:
+        data.wellUnderstood?.trim() ||
+        '작성한 내용에서 명확히 확인되는 핵심 개념은 아직 부족합니다.',
+      toSupplement: data.toSupplement.trim(),
+      nextCriterion: data.nextCriterion.trim(),
+      isMock: false,
+    };
+  } catch (err) {
+    const reason =
+      err instanceof Error ? err.message : 'API 연결을 확인할 수 없습니다.';
+    return buildMockFeedback(
+      `실제 GPT API 호출에 실패하여(${reason}) 데모용 예시 피드백으로 전환했습니다.`
+    );
   }
 }

@@ -112,6 +112,7 @@ export interface ConceptAnalysisCard {
   comparisonPair?: ConceptComparisonPair; // 3. 구별해야 할 핵심 개념 비교 (근거가 있을 때만)
   singleConceptCriterion?: string; // 단일 개념만 확인하면 될 때 핵심 판단 기준
   nextCheckQuestion: string;    // 4. 다음에 선지를 볼 때 확인할 판단 질문
+  selfReflectQuestion: string;  // '내 생각으로 정리해 보기'에서 학생에게 던지는 짧은 질문 1개
   needsFurtherCheck: boolean;   // 근거 부족 시 '추가 확인 필요' 표시
   reviewPoint: string;          // 종합 복습 포인트
   recommendationReason: string; // 학생의 자기보고(선택 이유/직접 입력)가 어떻게 반영되었는지 설명
@@ -123,12 +124,61 @@ export interface ConceptAnalysisCard {
 }
 
 /**
+ * AI 설명과 비교하기 피드백 구조 (각 항목 1~2문장)
+ */
+export interface ReflectionFeedback {
+  wellUnderstood: string;       // 잘 이해한 부분
+  toSupplement: string;         // 보완하면 좋은 부분
+  nextCriterion: string;        // 다음 선지에서 확인할 기준
+  isMock: boolean;              // Mock 데모 피드백 여부
+  fallbackNotice?: string;
+}
+
+/**
+ * 개념별 복습 진행 상태 (3단계)
+ */
+export type ReviewProgressStatus = '복습 전' | '정리 중' | '기록 완료';
+
+/**
+ * 작성 중인 복습 초안 (새로고침 시에도 입력 보존)
+ */
+export interface ConceptReviewDraft {
+  examId: string;
+  conceptName: string;
+  initialExplanation: string;
+  aiFeedback?: ReflectionFeedback;
+  finalSummary: string;
+  updatedAt: string;
+}
+
+/**
+ * 저장된 개념 복습 로그 (localStorage 누적 저장)
+ */
+export interface ConceptReviewLog {
+  logId: string;
+  examId: string;
+  subject: string;
+  conceptId: string;            // 개념명/식별자
+  relatedOptionIds: string[];
+  reportedReasons: string[];
+  customReasons: string[];
+  initialExplanation: string;
+  aiFeedback: ReflectionFeedback;
+  finalSummary: string;
+  savedAt: string;
+  completed: boolean;
+}
+
+/**
  * 최종 AI 오답 압축 리포트 전체 응답 구조
  */
 export interface AnalysisReportResult {
   examId: string;
-  totalSelectedOptions: number; // 실제 선택한 선지 수
-  totalConceptCount: number;    // 실제 도출된 복습 개념 주제 수
+  learningInsight: string;      // 상단 핵심 학습 인사이트 (한 문장)
+  topPriorityReason: string;    // 가장 먼저 복습할 개념 선정 이유 (한 문장)
+  totalSelectedOptions: number; // 선택한 선지 수
+  totalConceptCount: number;    // 복습 주제 수
+  repeatedConceptCount: number; // 여러 문항에서 반복된 개념 수
   analyzedAt: string;
   mode: 'mock' | 'api';
   fallbackNotice?: string;

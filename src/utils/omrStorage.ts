@@ -7,15 +7,20 @@
 import omrExamsRaw from '../data/omrExams.json';
 import { INTEGRATED_EXAM_DATA } from './examDataLoader';
 import type {
+  ConceptReviewDraft,
+  ConceptReviewLog,
   DifficultyReasonCode,
   ExamRoundInfo,
   OmrOptionData,
+  ReviewProgressStatus,
   StudentOptionInput,
 } from '../types/omr';
 import { DIFFICULTY_REASON_OPTIONS } from '../types/omr';
 
 const OMR_INPUTS_KEY = 'seonjilog_omr_inputs_v3';
 const COMPLETED_CONCEPTS_KEY = 'seonjilog_completed_concepts_v3';
+const REVIEW_DRAFTS_KEY = 'seonjilog_review_drafts_v1';
+const REVIEW_LOGS_KEY = 'seonjilog_review_logs_v1';
 const AI_MODE_KEY = 'seonjilog_analyze_mode_v2';
 
 // 업로드된 27개 실제 기출 JSON이 있으면 우선 사용하고, 없으면 기존 데모 JSON 폴백
@@ -148,4 +153,82 @@ export function saveAnalyzeMode(mode: 'mock' | 'api'): void {
   } catch {
     // ignore
   }
+}
+
+/** 작성 중인 복습 초안(최초 생각, AI 피드백, 최종 정리) 로드 */
+export function loadReviewDraftsMap(): Record<string, ConceptReviewDraft> {
+  try {
+    const raw = localStorage.getItem(REVIEW_DRAFTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, ConceptReviewDraft>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** 특정 시험+개념의 복습 초안 저장 */
+export function saveReviewDraft(
+  draft: ConceptReviewDraft
+): Record<string, ConceptReviewDraft> {
+  const current = loadReviewDraftsMap();
+  const key = `${draft.examId}__${draft.conceptName}`;
+  const next = {
+    ...current,
+    [key]: draft,
+  };
+  try {
+    localStorage.setItem(REVIEW_DRAFTS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+/** 저장된 개념 복습 로그 전체 로드 */
+export function loadReviewLogs(): ConceptReviewLog[] {
+  try {
+    const raw = localStorage.getItem(REVIEW_LOGS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ConceptReviewLog[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 새로운 복습 로그 추가 저장 (기존 기록 덮어쓰지 않고 누적) */
+export function appendReviewLog(log: ConceptReviewLog): ConceptReviewLog[] {
+  const current = loadReviewLogs();
+  const next = [log, ...current];
+  try {
+    localStorage.setItem(REVIEW_LOGS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+/** 특정 시험과 개념에 대한 복습 진행 상태 판별 ('복습 전' | '정리 중' | '기록 완료') */
+export function getConceptReviewStatus(
+  examId: string,
+  conceptName: string,
+  logs: ConceptReviewLog[],
+  drafts: Record<string, ConceptReviewDraft>,
+  completedMap: Record<string, boolean>
+): ReviewProgressStatus {
+  const hasSavedLog = logs.some(
+    (l) => l.examId === examId && l.conceptId === conceptName && l.completed
+  );
+  if (hasSavedLog || completedMap[`${examId}__${conceptName}`]) {
+    return '기록 완료';
+  }
+  const draft = drafts[`${examId}__${conceptName}`];
+  if (
+    draft &&
+    (draft.initialExplanation.trim().length > 0 || Boolean(draft.aiFeedback))
+  ) {
+    return '정리 중';
+  }
+  return '복습 전';
 }

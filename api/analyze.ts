@@ -37,8 +37,15 @@ interface AnalyzeBucketPayload {
 interface VercelRequest {
   method?: string;
   body?: {
+    action?: 'analyze' | 'compare_reflection';
     examId?: string;
     buckets?: AnalyzeBucketPayload[];
+    // compare_reflection 전용 필드
+    conceptName?: string;
+    relatedOptionIds?: string[];
+    studentExplanation?: string;
+    comparisonPair?: unknown;
+    options?: AnalyzeOptionPayload[];
   };
 }
 
@@ -109,8 +116,124 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
-  const { examId, buckets } = req.body || {};
+  const {
+    action = 'analyze',
+    examId,
+    buckets,
+    conceptName,
+    relatedOptionIds,
+    studentExplanation,
+    comparisonPair,
+    options,
+  } = req.body || {};
 
+  // =========================================================================
+  // 분기 1: 'AI 설명과 비교하기' (학생의 최초 설명을 검증된 해설과 비교)
+  // =========================================================================
+  if (action === 'compare_reflection') {
+    if (
+      !examId ||
+      !conceptName ||
+      !studentExplanation ||
+      !Array.isArray(relatedOptionIds) ||
+      relatedOptionIds.length === 0
+    ) {
+      return res.status(400).json({
+        error: '비교 피드백에 필요한 파라미터가 누락되었습니다.',
+      });
+    }
+
+    const validOptionIds = getValidOptionIdsForExam(examId);
+    for (const oid of relatedOptionIds) {
+      if (!validOptionIds.has(oid)) {
+        return res.status(400).json({
+          error: `검증되지 않은 선지 ID가 포함되어 있습니다: ${oid}`,
+        });
+      }
+    }
+
+    const comparePrompt = `당신은 수능 사회탐구(생활과 윤리) 메타인지 학습 코치 '선지로그 AI'입니다.
+학생이 AI 설명을 보기 전에 스스로 작성한 개념 설명을 아래 검증된 선지·해설 데이터와 비교해 짧고 정확하게 피드백하세요.
+
+[원칙]
+1. 학생 설명에서 실제로 검증된 해설과 일치하는 정확한 내용만 wellUnderstood로 인정하세요. 정확한 부분이 없으면 억지로 칭찬하지 말고 "작성한 내용에서는 핵심 조건이 아직 명확히 확인되지 않습니다."처럼 중립적으로 작성하세요.
+2. 빠뜨린 조건, 혼동한 개념, 부정확한 표현은 toSupplement에 구체적으로 안내하세요.
+3. 제공된 선지·해설에 없는 근거는 절대 지어내지 마세요.
+4. 각 항목은 최대 1~2문장으로 간결하게 작성하세요.
+
+반드시 아래 JSON 형식으로만 응답하세요:
+{
+  "wellUnderstood": "잘 이해한 부분 (1~2문장)",
+  "toSupplement": "보완하면 좋은 부분 (1~2문장)",
+  "nextCriterion": "다음 선지에서 확인할 짧은 판단 질문 또는 기준 (1문장)"
+}`;
+
+    try {
+      const openAiRes = await fetch(
+        'https://api.openai.com/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            response_format: { type: 'json_object' },
+            temperature: 0.2,
+            max_tokens: 500,
+            messages: [
+              { role: 'system', content: comparePrompt },
+              {
+                role: 'user',
+                content: JSON.stringify({
+                  conceptName,
+                  studentExplanation: studentExplanation.slice(0, 300),
+                  comparisonPair,
+                  options,
+                }),
+              },
+            ],
+          }),
+        }
+      );
+
+      if (!openAiRes.ok) {
+        const errText = await openAiRes.text();
+        return res.status(openAiRes.status).json({
+          error: `OpenAI API 오류 (${openAiRes.status})`,
+          details: errText.slice(0, 200),
+        });
+      }
+
+      const completion = (await openAiRes.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const rawContent = completion.choices?.[0]?.message?.content || '{}';
+      const parsed = JSON.parse(rawContent) as {
+        wellUnderstood?: string;
+        toSupplement?: string;
+        nextCriterion?: string;
+      };
+
+      return res.status(200).json({
+        wellUnderstood: parsed.wellUnderstood || '',
+        toSupplement: parsed.toSupplement || '',
+        nextCriterion: parsed.nextCriterion || '',
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : '비교 피드백 생성 중 오류가 발생했습니다.',
+      });
+    }
+  }
+
+  // =========================================================================
+  // 분기 2: 기존 STEP 3 오답 압축 리포트 생성
+  // =========================================================================
   if (!examId || !Array.isArray(buckets) || buckets.length === 0) {
     return res.status(400).json({
       error: '유효한 examId와 선택된 선지 버킷(buckets)이 필요합니다.',

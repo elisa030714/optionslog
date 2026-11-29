@@ -12,20 +12,26 @@
 import { useState } from 'react';
 import type {
   AnalysisReportResult,
+  ConceptReviewDraft,
+  ConceptReviewLog,
   DifficultyReasonCode,
   OmrOptionData,
   StudentOptionInput,
   WorkflowStep,
 } from './types/omr';
 import {
+  appendReviewLog,
   getAvailableSubjects,
   getAvailableYears,
   getExamRounds,
   getOptionsByExamId,
   loadAnalyzeMode,
   loadCompletedConceptsMap,
+  loadReviewDraftsMap,
+  loadReviewLogs,
   loadStudentInputsMap,
   saveAnalyzeMode,
+  saveReviewDraft,
   saveStudentInputsMap,
   toggleConceptCompleted,
 } from './utils/omrStorage';
@@ -68,6 +74,12 @@ export function App() {
   const [completedConceptsMap, setCompletedConceptsMap] = useState<
     Record<string, boolean>
   >(() => loadCompletedConceptsMap());
+  const [reviewDraftsMap, setReviewDraftsMap] = useState<
+    Record<string, ConceptReviewDraft>
+  >(() => loadReviewDraftsMap());
+  const [reviewLogs, setReviewLogs] = useState<ConceptReviewLog[]>(() =>
+    loadReviewLogs()
+  );
 
   // 3. 현재 뷰('analyzer' | 'mypage'), 단계 및 AI 분석 리포트 상태
   const [activeView, setActiveView] = useState<'analyzer' | 'mypage'>(
@@ -283,6 +295,18 @@ export function App() {
   const handleToggleConceptComplete = (conceptName: string) => {
     const next = toggleConceptCompleted(currentExam.examId, conceptName);
     setCompletedConceptsMap(next);
+  };
+
+  // 복습 초안 자동 보존
+  const handleSaveReviewDraft = (draft: ConceptReviewDraft) => {
+    const next = saveReviewDraft(draft);
+    setReviewDraftsMap(next);
+  };
+
+  // 복습 로그 누적 저장
+  const handleAppendReviewLog = (log: ConceptReviewLog) => {
+    const next = appendReviewLog(log);
+    setReviewLogs(next);
   };
 
   // 분석 모드 전환
@@ -560,8 +584,14 @@ export function App() {
             {step === 'step3_report' && report && (
               <AnalysisReportStep
                 report={report}
+                subject={currentExam.subject}
+                analyzeMode={analyzeMode}
                 inputsMap={inputsMap}
                 completedConceptsMap={completedConceptsMap}
+                reviewDraftsMap={reviewDraftsMap}
+                reviewLogs={reviewLogs}
+                onSaveReviewDraft={handleSaveReviewDraft}
+                onAppendReviewLog={handleAppendReviewLog}
                 onToggleConceptComplete={handleToggleConceptComplete}
                 onBackToStep2={() => {
                   setStep('step2_reason');
