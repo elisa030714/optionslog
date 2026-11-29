@@ -395,17 +395,22 @@ export function buildMockConceptCards(
       options.every((o) => o.explanation.trim().length < 15);
     const needsFurtherCheck = hasOcrFallback || hasNoReasonAndSparse;
 
-    // 1. 공통 혼동 지점 (한 문장)
+    // 1. 공통 혼동 지점 (한 문장 — 철저히 학생 입장에서 공부에 도움이 되는 어조)
     const uniqueTopics = Array.from(new Set(options.map((o) => o.questionTopic)));
+    const groundedPreview = findGroundedComparison(options);
     let commonConfusionPoint = '';
-    if (customTexts.length > 0) {
-      commonConfusionPoint = `학생이 직접 보고한 고민과 선택 선지를 보면, '${conceptName}' 관련 문항(${uniqueTopics.slice(0, 2).join(', ')})에서 핵심 개념의 적용 조건을 구분하는 데 어려움이 나타납니다.`;
+    if (groundedPreview.comparisonPair) {
+      const nameA = groundedPreview.comparisonPair.conceptAName.split(' (')[0];
+      const nameB = groundedPreview.comparisonPair.conceptBName.split(' (')[0];
+      commonConfusionPoint = `${nameA}와 ${nameB}의 입장이 어디에서 갈리는지, 핵심 판단 기준을 정확히 나누어 잡으면 다음엔 훨씬 쉽게 구별할 수 있어요.`;
+    } else if (customTexts.length > 0) {
+      commonConfusionPoint = `'${conceptName}'(${uniqueTopics.slice(0, 2).join(', ')})에서 어떤 조건이 맞고 틀린지 핵심 근거를 한 번 정리해 두면 헷갈림이 크게 줄어들어요.`;
     } else if (distinctQuestionCount >= 2) {
-      commonConfusionPoint = `서로 다른 ${distinctQuestionCount}개 문항에 걸쳐 '${conceptName}'의 핵심 판단 기준이 반복적으로 선택되었습니다.`;
+      commonConfusionPoint = `서로 다른 ${distinctQuestionCount}개 문항에서 '${conceptName}'이 반복해서 걸렸어요. 이 개념의 핵심 기준을 한 번만 확실히 잡아두면 여러 문제를 함께 맞힐 수 있어요.`;
     } else if (options.length >= 2) {
-      commonConfusionPoint = `한 문항(${options[0].questionNumber}번) 내 여러 선지를 함께 체크하여, '${options[0].questionTopic}'의 세부 진술 구별이 필요합니다.`;
+      commonConfusionPoint = `${options[0].questionNumber}번 문항의 '${options[0].questionTopic}'에서 비슷한 표현들이 헷갈렸어요. 선지별 핵심 조건을 하나씩 대조해 볼까요?`;
     } else {
-      commonConfusionPoint = `'${options[0].questionTopic}' 문항에서 해당 선지의 핵심 판단 근거를 확인해야 합니다.`;
+      commonConfusionPoint = `'${options[0].questionTopic}'에서 이 선지가 왜 맞거나 틀리는지, 사상가의 핵심 전제를 확인해 보면 좋아요.`;
     }
 
     // 2. 실제 근거 기반 비교 카드 vs 단일 개념 기준
@@ -443,11 +448,11 @@ export function buildMockConceptCards(
       .map((o) => `${o.questionNumber}번 ${circleNumber(o.optionNumber)}`)
       .join(', ');
 
-    let recommendationReason = `체크하신 ${qListStr} 선지(${repeatPatternLabel})의 해설 데이터를 근거로 연결했습니다.`;
+    let recommendationReason = `체크하신 ${qListStr} 선지(${repeatPatternLabel})의 해설을 바탕으로 정리했어요.`;
     if (customTexts.length > 0) {
-      recommendationReason += ` 자기보고하신 내용(${customTexts.join(' / ')})을 참고하여 판단 기준과 질문을 구성했습니다.`;
+      recommendationReason += ` 남겨주신 메모(${customTexts.join(' / ')})에 맞춰 꼭 짚어야 할 기준을 담았습니다.`;
     } else if (reasonCounts.size > 0) {
-      recommendationReason += ` 선택하신 어려움('${Array.from(reasonCounts.keys()).join(', ')}')을 반영했습니다.`;
+      recommendationReason += ` 선택하신 이유('${Array.from(reasonCounts.keys()).join(', ')}')를 반영해 구별 포인트를 구성했어요.`;
     }
 
     let priorityLabel: ConceptAnalysisCard['priorityLabel'] =

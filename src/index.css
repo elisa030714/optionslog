@@ -2032,6 +2032,60 @@ input {
   }
 }
 
+/* MyPage Saved Review Logs Section */
+.mypage-log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mypage-logs-empty-box {
+  background-color: var(--bg-white);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 22px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+
+.mypage-saved-logs-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mypage-log-card {
+  border: 1px solid var(--border-strong);
+  padding: 16px 18px;
+  gap: 8px;
+}
+
+.mypage-log-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.mypage-log-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.log-concept-chip {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 2px 9px;
+  border-radius: 4px;
+  background-color: var(--navy-900);
+  color: #ffffff;
+}
+
 /* =========================================================================
    Bottom Action Bar & Common Buttons
    ========================================================================= */

@@ -6,8 +6,14 @@
  */
 
 import { useMemo, useState } from 'react';
-import type { ExamRoundInfo, OmrOptionData, StudentOptionInput } from '../types/omr';
+import type {
+  ConceptReviewLog,
+  ExamRoundInfo,
+  OmrOptionData,
+  StudentOptionInput,
+} from '../types/omr';
 import {
+  getAvailableYears,
   getDifficultyReasonLabel,
   getExamRounds,
   getOmrOptionById,
@@ -16,6 +22,7 @@ import {
 interface MyPageViewProps {
   inputsMap: Record<string, StudentOptionInput>;
   completedConceptsMap: Record<string, boolean>;
+  reviewLogs: ConceptReviewLog[];
   onGoToExamOmr: (examId: string) => void;
   onUncheckOption: (option: OmrOptionData) => void;
   onClearAllHistory: () => void;
@@ -40,11 +47,13 @@ const CIRCLE_NUMS = ['①', '②', '③', '④', '⑤'];
 export function MyPageView({
   inputsMap,
   completedConceptsMap,
+  reviewLogs,
   onGoToExamOmr,
   onUncheckOption,
   onClearAllHistory,
 }: MyPageViewProps) {
   const examRounds = getExamRounds();
+  const availableYears = getAvailableYears();
   const examMap = useMemo(() => {
     const map = new Map<string, ExamRoundInfo>();
     for (const r of examRounds) map.set(r.examId, r);
@@ -53,6 +62,10 @@ export function MyPageView({
 
   const [expandedConcept, setExpandedConcept] = useState<Record<string, boolean>>({});
   const [selectedExamFilter, setSelectedExamFilter] = useState<string>('all');
+  // 나의 개념 복습 기록 전용 필터 (전체 기출 / 연도별 / 개념별)
+  const [logExamFilter, setLogExamFilter] = useState<string>('all');
+  const [logYearFilter, setLogYearFilter] = useState<string>('all');
+  const [logConceptFilter, setLogConceptFilter] = useState<string>('all');
   const [confirmReset, setConfirmReset] = useState(false);
 
   // 1. 모든 회차에서 선택된 선지 수집
@@ -213,8 +226,31 @@ export function MyPageView({
       .sort((a, b) => b.count - a.count);
   }, [allSelectedEntries]);
 
-  // 복습 완료 체크된 주제 수
+  // 복습 완료 체크 및 저장된 개념 복습 로그 수
   const totalCompletedCount = Object.values(completedConceptsMap).filter(Boolean).length;
+
+  // 복습 로그에서 고유 개념 목록 추출
+  const logConceptOptions = useMemo(() => {
+    return Array.from(new Set(reviewLogs.map((l) => l.conceptId))).sort();
+  }, [reviewLogs]);
+
+  // 필터링된 나의 개념 복습 기록 (전체 기출 / 연도별 / 개념별)
+  const filteredReviewLogs = useMemo(() => {
+    return reviewLogs.filter((log) => {
+      const examInfo = examMap.get(log.examId);
+      if (logExamFilter !== 'all' && log.examId !== logExamFilter) return false;
+      if (
+        logYearFilter !== 'all' &&
+        String(examInfo?.academicYear ?? '') !== logYearFilter
+      ) {
+        return false;
+      }
+      if (logConceptFilter !== 'all' && log.conceptId !== logConceptFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [reviewLogs, examMap, logExamFilter, logYearFilter, logConceptFilter]);
 
   const filteredArchiveEntries =
     selectedExamFilter === 'all'
@@ -223,7 +259,7 @@ export function MyPageView({
 
   const maxConceptItems = Math.max(1, ...weakConcepts.map((w) => w.items.length));
 
-  if (allSelectedEntries.length === 0) {
+  if (allSelectedEntries.length === 0 && reviewLogs.length === 0) {
     return (
       <section className="mypage-container">
         <div className="mypage-empty-card">
@@ -315,8 +351,11 @@ export function MyPageView({
             <strong className="stat-value">{weakConcepts.length}개</strong>
           </div>
           <div className="mypage-stat-box">
-            <span className="stat-label">복습 완료 체크</span>
-            <strong className="stat-value">{totalCompletedCount}건</strong>
+            <span className="stat-label">저장한 복습 로그</span>
+            <strong className="stat-value">
+              {reviewLogs.length}건
+              {totalCompletedCount > 0 ? ` (확인 ${totalCompletedCount})` : ''}
+            </strong>
           </div>
         </div>
 
@@ -333,7 +372,135 @@ export function MyPageView({
         </div>
       </div>
 
-      {/* 2. 다회차 누적 취약 개념 TOP 랭킹 */}
+      {/* 2. 나의 개념 복습 기록 한눈에 모아보기 (전체기출 · 연도별 · 개념별 필터) */}
+      <div className="mypage-section-block">
+        <div className="mypage-section-header archive-header-row">
+          <div>
+            <h3>나의 개념 복습 기록 ({filteredReviewLogs.length}건)</h3>
+            <p>
+              내가 직접 정리한 생각과 AI 피드백, 최종 한 줄 정리를 전체 기출·연도별·개념별로 모아보세요.
+            </p>
+          </div>
+
+          <div className="mypage-log-filters">
+            <select
+              className="archive-filter-select"
+              value={logExamFilter}
+              onChange={(e) => setLogExamFilter(e.target.value)}
+              aria-label="복습 기록 기출 회차 필터"
+            >
+              <option value="all">전체 기출</option>
+              {examRounds.map((r) => (
+                <option key={r.examId} value={r.examId}>
+                  {r.academicYear}학년도 {r.examType}
+                </option>
+              ))}
+            </select>
+
+            <select
+              className="archive-filter-select"
+              value={logYearFilter}
+              onChange={(e) => setLogYearFilter(e.target.value)}
+              aria-label="복습 기록 연도별 필터"
+            >
+              <option value="all">전체 연도</option>
+              {availableYears.map((yr) => (
+                <option key={yr} value={String(yr)}>
+                  {yr}학년도
+                </option>
+              ))}
+            </select>
+
+            <select
+              className="archive-filter-select"
+              value={logConceptFilter}
+              onChange={(e) => setLogConceptFilter(e.target.value)}
+              aria-label="복습 기록 개념별 필터"
+            >
+              <option value="all">전체 개념 ({logConceptOptions.length})</option>
+              {logConceptOptions.map((cName) => (
+                <option key={cName} value={cName}>
+                  {cName}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {filteredReviewLogs.length === 0 ? (
+          <div className="mypage-logs-empty-box">
+            {reviewLogs.length === 0
+              ? "아직 저장된 복습 기록이 없습니다. STEP 3에서 '내 생각으로 정리하기 →'를 통해 첫 복습 로그를 남겨보세요!"
+              : '선택한 필터 조건에 해당하는 복습 기록이 없습니다.'}
+          </div>
+        ) : (
+          <div className="mypage-saved-logs-grid">
+            {filteredReviewLogs.map((log) => {
+              const examInfo = examMap.get(log.examId);
+              const examLabel = examInfo
+                ? `${examInfo.academicYear}학년도 ${examInfo.examType}`
+                : log.examId;
+
+              return (
+                <article key={log.logId} className="saved-log-card mypage-log-card">
+                  <div className="mypage-log-card-header">
+                    <div className="mypage-log-badges">
+                      <span className="exam-chip-sm">{examLabel}</span>
+                      <span className="log-concept-chip">{log.conceptId}</span>
+                      {log.aiFeedback.isMock && (
+                        <span className="mock-feedback-badge">데모 예시 피드백</span>
+                      )}
+                    </div>
+                    <span className="saved-log-date">
+                      {new Date(log.savedAt).toLocaleDateString('ko-KR', {
+                        year: 'numeric',
+                        month: '2-digit',
+                        day: '2-digit',
+                      })}
+                    </span>
+                  </div>
+
+                  <div className="saved-log-row">
+                    <span className="log-row-label">
+                      처음에는 이렇게 생각했어요.
+                    </span>
+                    <p className="log-row-val">→ {log.initialExplanation}</p>
+                  </div>
+
+                  <div className="saved-log-row">
+                    <span className="log-row-label">
+                      AI 피드백으로 확인했어요.
+                    </span>
+                    <p className="log-row-val">
+                      → {log.aiFeedback.wellUnderstood} /{' '}
+                      {log.aiFeedback.toSupplement}
+                    </p>
+                  </div>
+
+                  <div className="saved-log-row log-row-highlight">
+                    <span className="log-row-label">
+                      다음에는 이렇게 기억할게요.
+                    </span>
+                    <p className="log-row-val">→ {log.finalSummary}</p>
+                  </div>
+
+                  <div className="archive-item-actions">
+                    <button
+                      type="button"
+                      className="btn-outline-sm"
+                      onClick={() => onGoToExamOmr(log.examId)}
+                    >
+                      이 회차로 이동 →
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 3. 다회차 누적 취약 개념 TOP 랭킹 */}
       <div className="mypage-section-block">
         <div className="mypage-section-header">
           <div>

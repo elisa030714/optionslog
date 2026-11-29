@@ -543,6 +543,7 @@ export function App() {
           <MyPageView
             inputsMap={inputsMap}
             completedConceptsMap={completedConceptsMap}
+            reviewLogs={reviewLogs}
             onGoToExamOmr={handleGoToExamOmr}
             onUncheckOption={handleToggleOption}
             onClearAllHistory={handleClearAllHistory}
