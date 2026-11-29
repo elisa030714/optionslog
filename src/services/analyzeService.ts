@@ -387,53 +387,56 @@ export function buildMockConceptCards(
     }
 
     // OCR 등으로 선지 원문 근거가 제한적인지 확인
-    const hasOcrFallback = options.some((o) =>
-      o.optionText.includes('OCR 문항은')
+    const hasOcrFallback = options.some(
+      (o) =>
+        o.optionText === '원문 확인 필요' || o.optionText.includes('OCR 문항은')
     );
     const hasNoReasonAndSparse =
       reasonCounts.size === 0 &&
       options.every((o) => o.explanation.trim().length < 15);
     const needsFurtherCheck = hasOcrFallback || hasNoReasonAndSparse;
 
-    // 1. 공통 혼동 지점 (한 문장 — 철저히 학생 입장에서 공부에 도움이 되는 어조)
-    const uniqueTopics = Array.from(new Set(options.map((o) => o.questionTopic)));
-    const groundedPreview = findGroundedComparison(options);
+    // 실제 선지 원문에 등장하는 구체적 개념어·한정 표현 추출
+    const allOptionTexts = options.map((o) => o.optionText).join(' ');
+    const actualQualifiers = ['모든', '반드시', '오직', '결코', '유일한', '항상'].filter(
+      (q) => allOptionTexts.includes(q)
+    );
+    const actualThinkers = Array.from(
+      new Set(options.flatMap((o) => o.thinkers ?? []))
+    );
+    const concreteKeywords =
+      actualThinkers.length > 0
+        ? actualThinkers.join('·')
+        : options[0].questionTopic;
+
+    // 1. '이 선지들이 연결되는 이유' (실제 선지 번호, 개념/표현 포함, 추상적 문장 금지)
+    const grounded = findGroundedComparison(options);
     let commonConfusionPoint = '';
-    if (groundedPreview.comparisonPair) {
-      const nameA = groundedPreview.comparisonPair.conceptAName.split(' (')[0];
-      const nameB = groundedPreview.comparisonPair.conceptBName.split(' (')[0];
-      commonConfusionPoint = `${nameA}와 ${nameB}의 입장이 어디에서 갈리는지, 핵심 판단 기준을 정확히 나누어 잡으면 다음엔 훨씬 쉽게 구별할 수 있어요.`;
-    } else if (customTexts.length > 0) {
-      commonConfusionPoint = `'${conceptName}'(${uniqueTopics.slice(0, 2).join(', ')})에서 어떤 조건이 맞고 틀린지 핵심 근거를 한 번 정리해 두면 헷갈림이 크게 줄어들어요.`;
-    } else if (distinctQuestionCount >= 2) {
-      commonConfusionPoint = `서로 다른 ${distinctQuestionCount}개 문항에서 '${conceptName}'이 반복해서 걸렸어요. 이 개념의 핵심 기준을 한 번만 확실히 잡아두면 여러 문제를 함께 맞힐 수 있어요.`;
-    } else if (options.length >= 2) {
-      commonConfusionPoint = `${options[0].questionNumber}번 문항의 '${options[0].questionTopic}'에서 비슷한 표현들이 헷갈렸어요. 선지별 핵심 조건을 하나씩 대조해 볼까요?`;
+    if (options.length >= 2) {
+      const optA = `${options[0].questionNumber}번 ${circleNumber(options[0].optionNumber)}`;
+      const optB = `${options[1].questionNumber}번 ${circleNumber(options[1].optionNumber)}`;
+      const distinguishTarget = grounded.comparisonPair
+        ? grounded.comparisonPair.decisiveCriterion
+        : `'${options[0].questionTopic}'에서 각 사상가가 내세우는 성립 조건을 구별하는 것`;
+      commonConfusionPoint = `선지 ${optA}와 ${optB}는 '${concreteKeywords}'을(를) 공통으로 다루며, ${distinguishTarget}이 중요합니다.`;
+    } else if (hasOcrFallback) {
+      commonConfusionPoint = `${options[0].questionNumber}번 ${circleNumber(options[0].optionNumber)}은 '${options[0].questionTopic}' 주제와 연결된 선지예요. 문제지 원문을 함께 보며 핵심 조건을 확인해 주세요.`;
     } else {
-      commonConfusionPoint = `'${options[0].questionTopic}'에서 이 선지가 왜 맞거나 틀리는지, 사상가의 핵심 전제를 확인해 보면 좋아요.`;
+      commonConfusionPoint = `${options[0].questionNumber}번 ${circleNumber(options[0].optionNumber)}은 '${concreteKeywords}'(${options[0].questionTopic})에서 "${options[0].explanation}" 점을 확인하는 선지입니다.`;
     }
 
     // 2. 실제 근거 기반 비교 카드 vs 단일 개념 기준
-    const grounded = findGroundedComparison(options);
     const comparisonPair = grounded.comparisonPair;
     const singleConceptCriterion = comparisonPair
       ? undefined
       : `핵심 판단 기준: ${options[0].explanation}`;
 
-    // 3. 다음에 선지를 볼 때 확인할 판단 질문
-    const hasPhrasingConcern = studentInputs.some(
-      (i) =>
-        i.difficultyReason === 'confused_phrasing' ||
-        i.customReason.includes('표현') ||
-        i.customReason.includes('모든') ||
-        i.customReason.includes('반드시')
-    );
-
-    let nextCheckQuestion =
+    // 3. '다음에는 이것부터 확인하세요' (실제 선지에 없는 '모든/반드시/오직' 등은 절대 넣지 않음)
+    const nextCheckQuestion =
       grounded.nextQuestion ??
-      (hasPhrasingConcern
-        ? `이 선지에 포함된 한정 표현('모든', '반드시', '오직', '~만')이 사상가의 예외·조건과 어긋나지 않는가?`
-        : `이 선지가 제시하는 조건이 '${conceptName}'의 핵심 원리(${uniqueTopics[0]})에 부합하는가?`);
+      (actualQualifiers.length > 0
+        ? `이 선지에 쓰인 '${actualQualifiers.join(', ')}' 같은 범위 표현이 '${concreteKeywords}'의 입장과 어긋나지 않는지 먼저 확인하세요.`
+        : `이 선지가 '${concreteKeywords}'의 실제 주장(${options[0].questionTopic})과 일치하는지, 다른 사상가의 입장이 섞이지 않았는지 확인하세요.`);
 
     const selfReflectQuestion = comparisonPair
       ? `${comparisonPair.conceptAName.split(' (')[0]}와 ${comparisonPair.conceptBName.split(' (')[0]}는 무엇을 기준으로 판단할까요?`

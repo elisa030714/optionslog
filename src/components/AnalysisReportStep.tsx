@@ -373,23 +373,69 @@ export function AnalysisReportStep({
                 </div>
               </div>
 
-              {/* 2. 공통 혼동 지점 한 문장 */}
-              <div className="common-confusion-box">
-                <div className="section-mini-label">공통 혼동 지점</div>
-                <p className="common-confusion-text">
-                  {card.commonConfusionPoint}
-                </p>
+              {/* 2. 학생이 실제로 체크한 선지의 원문 + 3. 헷갈린 이유 및 직접 입력한 고민 (가장 먼저 눈에 띄게) */}
+              <div className="checked-options-spotlight">
+                <div className="spotlight-header-label">
+                  내가 체크한 선지 원문 ({relatedOptions.length}개)
+                </div>
+                <div className="spotlight-options-stack">
+                  {relatedOptions.map((opt) => {
+                    const stuInput = inputsMap[opt.optionId];
+                    const hasCustom =
+                      stuInput?.difficultyReason === 'custom' &&
+                      stuInput.customReason.trim().length > 0;
+                    const reasonLabel = stuInput?.difficultyReason
+                      ? getDifficultyReasonLabel(stuInput.difficultyReason)
+                      : '이유 미선택';
+
+                    return (
+                      <div key={opt.optionId} className="spotlight-option-item">
+                        <div className="spotlight-opt-top">
+                          <span className="spotlight-q-badge">
+                            {opt.questionNumber}번{' '}
+                            {CIRCLE_NUMS[opt.optionNumber - 1]}
+                          </span>
+                          <span className="spotlight-reason-chip">
+                            {hasCustom
+                              ? `내 메모: "${stuInput.customReason.trim()}"`
+                              : reasonLabel}
+                          </span>
+                        </div>
+                        <p className="spotlight-opt-text">
+                          {opt.optionText === '원문 확인 필요'
+                            ? '원문 확인 필요 (문제지 PDF를 함께 확인해 주세요)'
+                            : `"${opt.optionText}"`}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* 3. 다음에 확인할 판단 기준 (짧은 질문) */}
-              <div className="next-check-compact-row">
-                <span className="next-check-label">다음에 확인할 기준:</span>
-                <span className="next-check-inline-q">
-                  "{card.nextCheckQuestion}"
-                </span>
+              {/* 4. AI가 제공하는 짧은 핵심 힌트 ('이 선지들이 연결되는 이유' + '다음에는 이것부터 확인하세요') */}
+              <div className="ai-hints-compact-box">
+                <div className="hint-block">
+                  <div className="section-mini-label">
+                    {relatedOptions.length >= 2
+                      ? '이 선지들이 연결되는 이유'
+                      : '이 선지에서 핵심이 되는 부분'}
+                  </div>
+                  <p className="common-confusion-text">
+                    {card.commonConfusionPoint}
+                  </p>
+                </div>
+
+                <div className="next-check-compact-row">
+                  <span className="next-check-label">
+                    다음에는 이것부터 확인하세요:
+                  </span>
+                  <span className="next-check-inline-q">
+                    {card.nextCheckQuestion}
+                  </span>
+                </div>
               </div>
 
-              {/* 4. 주요 행동 버튼: [내 생각으로 정리하기] + 보조 [관련 선지·비교·해설 펼쳐보기] */}
+              {/* 5. 행동 버튼: [내 생각으로 정리하기] + 보조 [비교·상세 해설 보기] */}
               <div className="card-primary-actions-row">
                 <button
                   type="button"
@@ -410,8 +456,8 @@ export function AnalysisReportStep({
                   aria-expanded={isDetailOpen}
                 >
                   {isDetailOpen
-                    ? '▲ 비교·선지·해설 접기'
-                    : `▼ 비교·선지 원문·해설 보기 (${card.selectedCount}개)`}
+                    ? '▲ 비교·상세 해설 접기'
+                    : '▼ 비교·상세 해설 보기'}
                 </button>
               </div>
 

@@ -2086,6 +2086,89 @@ input {
   color: #ffffff;
 }
 
+/* Checked Option Spotlight (Most Prominent in STEP 3 Card) */
+.checked-options-spotlight {
+  background-color: #f8faff;
+  border: 1.5px solid var(--navy-800);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.spotlight-header-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--navy-900);
+}
+
+.spotlight-options-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.spotlight-option-item {
+  background-color: var(--bg-white);
+  border: 1px solid var(--navy-100);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spotlight-opt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.spotlight-q-badge {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--navy-900);
+  background-color: var(--navy-50);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.spotlight-reason-chip {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background-color: var(--bg-ivory);
+  border: 1px solid var(--border-light);
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.spotlight-opt-text {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--navy-950);
+  line-height: 1.55;
+}
+
+.ai-hints-compact-box {
+  background-color: var(--bg-ivory);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 12px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hint-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
 /* =========================================================================
    Bottom Action Bar & Common Buttons
    ========================================================================= */

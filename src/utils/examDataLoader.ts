@@ -239,7 +239,7 @@ function buildIntegratedExamData(): {
         const optionText =
           parsedText && parsedText.length > 1
             ? parsedText
-            : `[${qNum}번 ${optNum}번 선지] ${expQ.topic} (${thinkers.join(', ')}) — OCR 문항은 문제지 원문과 함께 확인해 주세요.`;
+            : '원문 확인 필요';
 
         examOptions.push({
           optionId,
