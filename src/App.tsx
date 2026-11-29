@@ -33,6 +33,7 @@ import { analyzeConfusedOptions } from './services/analyzeService';
 import { OmrCheckStep } from './components/OmrCheckStep';
 import { ReasonSelectStep } from './components/ReasonSelectStep';
 import { AnalysisReportStep } from './components/AnalysisReportStep';
+import { MyPageView } from './components/MyPageView';
 
 export function App() {
   const subjects = getAvailableSubjects();
@@ -68,7 +69,10 @@ export function App() {
     Record<string, boolean>
   >(() => loadCompletedConceptsMap());
 
-  // 3. 현재 단계 및 AI 분석 리포트 상태
+  // 3. 현재 뷰('analyzer' | 'mypage'), 단계 및 AI 분석 리포트 상태
+  const [activeView, setActiveView] = useState<'analyzer' | 'mypage'>(
+    'analyzer'
+  );
   const [step, setStep] = useState<WorkflowStep>('step1_omr');
   const [analyzeMode, setAnalyzeMode] = useState<'mock' | 'api'>(() =>
     loadAnalyzeMode()
@@ -80,6 +84,11 @@ export function App() {
   const selectedOptions = examOptions.filter(
     (opt) => inputsMap[opt.optionId]?.selected
   );
+
+  // 전체 회차에 걸쳐 누적 선택된 선지 개수
+  const totalAccumulatedCount = Object.values(inputsMap).filter(
+    (i) => i.selected
+  ).length;
 
   // OMR 선지 체크 토글 (기존에 작성해 둔 이유/직접 입력은 그대로 보존)
   const handleToggleOption = (opt: OmrOptionData) => {
@@ -282,6 +291,26 @@ export function App() {
     saveAnalyzeMode(mode);
   };
 
+  // 마이페이지에서 특정 회차 OMR로 이동
+  const handleGoToExamOmr = (examId: string) => {
+    const targetRound = examRounds.find((r) => r.examId === examId);
+    if (targetRound) {
+      setSelectedYear(targetRound.academicYear);
+      setSelectedExamType(targetRound.examType);
+      setSelectedSubject(targetRound.subject);
+    }
+    setActiveView('analyzer');
+    setStep('step1_omr');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // 전체 회차 누적 기록 초기화
+  const handleClearAllHistory = () => {
+    saveStudentInputsMap({});
+    setInputsMap({});
+    setReport(null);
+  };
+
   return (
     <div className="omr-app-container">
       {/* ================================================================= */}
@@ -305,32 +334,65 @@ export function App() {
               </div>
             </div>
 
-            {/* Mock 데모 모드 / GPT API 연동 모드 전환 */}
-            <div className="omr-mode-switcher">
-              <span className="mode-switcher-label">분석 엔진:</span>
-              <button
-                type="button"
-                className={`mode-pill-btn ${
-                  analyzeMode === 'mock' ? 'active' : ''
-                }`}
-                onClick={() => handleChangeAnalyzeMode('mock')}
-              >
-                Mock 데모 (기본)
-              </button>
-              <button
-                type="button"
-                className={`mode-pill-btn ${
-                  analyzeMode === 'api' ? 'active' : ''
-                }`}
-                onClick={() => handleChangeAnalyzeMode('api')}
-              >
-                GPT API (/api/analyze)
-              </button>
+            <div className="omr-header-right-actions">
+              {/* 상단 주요 탭 전환: 오답 분석 vs 마이페이지 */}
+              <div className="top-view-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeView === 'analyzer'}
+                  className={`top-view-tab-btn ${
+                    activeView === 'analyzer' ? 'active' : ''
+                  }`}
+                  onClick={() => setActiveView('analyzer')}
+                >
+                  모의고사 오답 분석
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeView === 'mypage'}
+                  className={`top-view-tab-btn ${
+                    activeView === 'mypage' ? 'active' : ''
+                  }`}
+                  onClick={() => setActiveView('mypage')}
+                >
+                  <span>마이페이지 · 취약 개념</span>
+                  <span className="mypage-count-pill">
+                    {totalAccumulatedCount}
+                  </span>
+                </button>
+              </div>
+
+              {/* Mock 데모 모드 / GPT API 연동 모드 전환 */}
+              <div className="omr-mode-switcher">
+                <span className="mode-switcher-label">분석 엔진:</span>
+                <button
+                  type="button"
+                  className={`mode-pill-btn ${
+                    analyzeMode === 'mock' ? 'active' : ''
+                  }`}
+                  onClick={() => handleChangeAnalyzeMode('mock')}
+                >
+                  Mock 데모 (기본)
+                </button>
+                <button
+                  type="button"
+                  className={`mode-pill-btn ${
+                    analyzeMode === 'api' ? 'active' : ''
+                  }`}
+                  onClick={() => handleChangeAnalyzeMode('api')}
+                >
+                  GPT API (/api/analyze)
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* 모의고사 선택 바: 학년도 / 시험 회차 / 과목 */}
-          <div className="omr-exam-selector-bar">
+          {activeView === 'analyzer' && (
+            <>
+              {/* 모의고사 선택 바: 학년도 / 시험 회차 / 과목 */}
+              <div className="omr-exam-selector-bar">
             <div className="exam-select-item">
               <label htmlFor="select-year">학년도</label>
               <select
@@ -442,62 +504,76 @@ export function App() {
               <span>화면 3 · AI 오답 압축 리포트</span>
             </button>
           </nav>
+            </>
+          )}
         </div>
       </header>
 
       {/* ================================================================= */}
-      {/* 메인 화면 영역: 현재 스텝에 해당하는 화면 렌더링                     */}
+      {/* 메인 화면 영역: 현재 뷰 및 스텝 렌더링                             */}
       {/* ================================================================= */}
       <main className="omr-main-workspace">
         {errorMsg && <div className="global-error-banner">{errorMsg}</div>}
 
-        {step === 'step1_omr' && (
-          <OmrCheckStep
-            examOptions={examOptions}
-            isDemo={currentExam.isDemo}
-            inputsMap={inputsMap}
-            onToggleOption={handleToggleOption}
-            onApplyDemoPreset={handleApplyDemoPreset}
-            onClearAllSelections={handleClearAllSelections}
-            onProceedToStep2={() => {
-              if (selectedOptions.length > 0) {
-                setStep('step2_reason');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }
-            }}
-          />
-        )}
-
-        {step === 'step2_reason' && (
-          <ReasonSelectStep
-            selectedOptions={selectedOptions}
-            inputsMap={inputsMap}
-            isAnalyzing={isAnalyzing}
-            onChangeDifficultyReason={handleChangeDifficultyReason}
-            onChangeCustomReason={handleChangeCustomReason}
-            onBackToStep1={() => {
-              setStep('step1_omr');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onRunAnalysis={handleRunAnalysis}
-          />
-        )}
-
-        {step === 'step3_report' && report && (
-          <AnalysisReportStep
-            report={report}
+        {activeView === 'mypage' ? (
+          <MyPageView
             inputsMap={inputsMap}
             completedConceptsMap={completedConceptsMap}
-            onToggleConceptComplete={handleToggleConceptComplete}
-            onBackToStep2={() => {
-              setStep('step2_reason');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onBackToStep1={() => {
-              setStep('step1_omr');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
+            onGoToExamOmr={handleGoToExamOmr}
+            onUncheckOption={handleToggleOption}
+            onClearAllHistory={handleClearAllHistory}
           />
+        ) : (
+          <>
+            {step === 'step1_omr' && (
+              <OmrCheckStep
+                examOptions={examOptions}
+                isDemo={currentExam.isDemo}
+                inputsMap={inputsMap}
+                onToggleOption={handleToggleOption}
+                onApplyDemoPreset={handleApplyDemoPreset}
+                onClearAllSelections={handleClearAllSelections}
+                onProceedToStep2={() => {
+                  if (selectedOptions.length > 0) {
+                    setStep('step2_reason');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+              />
+            )}
+
+            {step === 'step2_reason' && (
+              <ReasonSelectStep
+                selectedOptions={selectedOptions}
+                inputsMap={inputsMap}
+                isAnalyzing={isAnalyzing}
+                onChangeDifficultyReason={handleChangeDifficultyReason}
+                onChangeCustomReason={handleChangeCustomReason}
+                onBackToStep1={() => {
+                  setStep('step1_omr');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onRunAnalysis={handleRunAnalysis}
+              />
+            )}
+
+            {step === 'step3_report' && report && (
+              <AnalysisReportStep
+                report={report}
+                inputsMap={inputsMap}
+                completedConceptsMap={completedConceptsMap}
+                onToggleConceptComplete={handleToggleConceptComplete}
+                onBackToStep2={() => {
+                  setStep('step2_reason');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onBackToStep1={() => {
+                  setStep('step1_omr');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              />
+            )}
+          </>
         )}
       </main>
     </div>
