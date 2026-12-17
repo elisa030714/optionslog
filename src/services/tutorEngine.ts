@@ -190,28 +190,95 @@ export function clusterOptionsIntoConcepts(
 }
 
 /**
+ * 문장 정규화 및 실질적 중복 여부 판별
+ * 표현이나 긍정/부정 어미만 살짝 바꾼 실질적 동일 문항도 중복으로 차단합니다.
+ */
+export function isSubstantivelyDuplicate(
+  candidateText: string,
+  historyPrompts: string[]
+): boolean {
+  const normalize = (s: string) =>
+    s
+      .replace(/[^가-힣a-zA-Z0-9\s]/g, ' ')
+      .replace(
+        /(이다|아니다|한다|안된다|않는다|있다|없다|해야|해서는|할 수|모든|반드시|오직)/g,
+        ' '
+      )
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const normCand = normalize(candidateText);
+  if (!normCand) return false;
+  const candTokens = new Set(
+    normCand.split(' ').filter((t) => t.length >= 2)
+  );
+
+  for (const prev of historyPrompts) {
+    const normPrev = normalize(prev);
+    if (!normPrev) continue;
+    if (normCand === normPrev) return true;
+    if (
+      normCand.length >= 12 &&
+      normPrev.length >= 12 &&
+      (normCand.includes(normPrev) || normPrev.includes(normCand))
+    ) {
+      return true;
+    }
+
+    const prevTokens = new Set(
+      normPrev.split(' ').filter((t) => t.length >= 2)
+    );
+    if (candTokens.size === 0 || prevTokens.size === 0) continue;
+
+    let intersection = 0;
+    for (const t of candTokens) {
+      if (prevTokens.has(t)) intersection += 1;
+    }
+    const union = new Set([...candTokens, ...prevTokens]).size;
+    if (union > 0 && intersection / union >= 0.72) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * [유사 문항 탐색기]
  * 기존 검증된 기출 JSON 데이터에서 현재 복습 중인 선지와 같은 사상가/주제를 다루지만
- * 아직 현재 세션에 포함되지 않은 선지를 우선 찾습니다. (2024_11 OCR 원문 누락 문항은 제외)
+ * 아직 현재 세션에 포함되지 않은 선지를 우선 찾습니다. (2024_11 OCR 원문 누락 문항 및 실질적 중복 문항 제외)
  */
 function findVerifiedTransferOption(
   conceptName: string,
   excludeIds: string[],
-  targetThinkers: string[]
+  targetThinkers: string[],
+  excludePrompts: string[] = []
 ): OmrOptionData | undefined {
   const excludeSet = new Set(excludeIds);
   const all = getAllExamOptions();
+  const baseName = conceptName.replace('의 핵심 개념', '');
 
-  return all.find((opt) => {
-    if (excludeSet.has(opt.optionId)) return false;
-    if (opt.optionText === '원문 확인 필요') return false;
+  const isUnused = (opt: OmrOptionData) =>
+    !excludeSet.has(opt.optionId) &&
+    opt.optionText !== '원문 확인 필요' &&
+    !isSubstantivelyDuplicate(opt.optionText, excludePrompts);
+
+  // 1순위: 같은 사상가 또는 주제를 다루는 아직 출제되지 않은 다른 기출 선지
+  const primaryMatch = all.find((opt) => {
+    if (!isUnused(opt)) return false;
     const sharedThinker = (opt.thinkers ?? []).some((t) =>
       targetThinkers.includes(t)
     );
-    const sharedConcept = opt.questionTopic.includes(
-      conceptName.replace('의 핵심 개념', '')
-    );
+    const sharedConcept = opt.questionTopic.includes(baseName);
     return sharedThinker || sharedConcept;
+  });
+  if (primaryMatch) return primaryMatch;
+
+  // 2순위: conceptTags 키워드가 겹치는 아직 출제되지 않은 기출 선지
+  return all.find((opt) => {
+    if (!isUnused(opt)) return false;
+    return (opt.conceptTags ?? []).some(
+      (tag) => baseName.includes(tag) || tag.includes(baseName)
+    );
   });
 }
 
@@ -323,6 +390,8 @@ export function createInitialTutorSession(
     messages: [initialMsg],
     status: '학습 중',
     initialDiagnosisNote: cluster.diagnosisSummary,
+    presentedOptionIds: [...cluster.relatedOptionIds],
+    presentedPrompts: options.map((o) => o.optionText).filter(Boolean),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -438,6 +507,14 @@ export async function processTutorTurn(params: {
           lastAction: lastAiMeta?.nextAction ?? 'continue_scaffolding',
           lastActivity: lastAiMeta?.interactiveActivity ?? null,
           lastQuickReplies: lastAiMeta?.quickReplies ?? [],
+          presentedPrompts: Array.from(
+            new Set([
+              ...(session.presentedPrompts ?? []),
+              ...session.messages
+                .map((m) => m.turnMeta?.interactiveActivity?.prompt)
+                .filter((p): p is string => Boolean(p)),
+            ])
+          ),
           userMessage: trimmed.slice(0, 400),
           history: session.messages.slice(-6).map((m) => ({
             role: m.sender === 'student' ? 'user' : 'assistant',
@@ -542,29 +619,73 @@ export async function processTutorTurn(params: {
     trimmed.includes('대입') ||
     trimmed.includes('확인 문제');
 
-  const transferOpt = findVerifiedTransferOption(
-    session.conceptName,
-    session.relatedOptionIds,
-    thinkers
+  const usedOptionIds = Array.from(
+    new Set([
+      ...session.relatedOptionIds,
+      ...(session.presentedOptionIds ?? []),
+      ...session.messages
+        .map((m) => m.turnMeta?.interactiveActivity?.relatedOptionId)
+        .filter((id): id is string => Boolean(id)),
+    ])
+  );
+  const usedPrompts = Array.from(
+    new Set([
+      ...(session.presentedPrompts ?? []),
+      ...session.messages
+        .map((m) => m.turnMeta?.interactiveActivity?.prompt)
+        .filter((p): p is string => Boolean(p)),
+    ])
   );
 
-  const buildTransferActivity = (): InteractiveActivity =>
-    transferOpt
-      ? {
-          type: 'transfer_option',
-          prompt: transferOpt.optionText,
-          choices: ['O (옳은 선지)', 'X (틀린 선지)'],
-          correctAnswer: transferOpt.correctJudgment ? 'O' : 'X',
-          sourceLabel: `${transferOpt.academicYear}학년도 ${transferOpt.examType} ${transferOpt.questionNumber}번 ${circleNumber(transferOpt.optionNumber)}`,
-          relatedOptionId: transferOpt.optionId,
-        }
-      : {
-          type: 'ox_quiz',
-          prompt: primaryOpt?.optionText ?? '',
-          choices: ['O (옳은 선지)', 'X (틀린 선지)'],
-          correctAnswer: primaryOpt?.correctJudgment ? 'O' : 'X',
-          sourceLabel: '[AI 확인 문항]',
-        };
+  const transferOpt = findVerifiedTransferOption(
+    session.conceptName,
+    usedOptionIds,
+    thinkers,
+    usedPrompts
+  );
+
+  const buildTransferActivity = (
+    targetLevel: BloomLevel = session.currentBloomLevel
+  ): InteractiveActivity => {
+    if (transferOpt) {
+      return {
+        type: 'transfer_option',
+        prompt: transferOpt.optionText,
+        choices: ['O (옳은 선지)', 'X (틀린 선지)'],
+        correctAnswer: transferOpt.correctJudgment ? 'O' : 'X',
+        sourceLabel: `${transferOpt.academicYear}학년도 ${transferOpt.examType} ${transferOpt.questionNumber}번 ${circleNumber(transferOpt.optionNumber)}`,
+        relatedOptionId: transferOpt.optionId,
+        isAiGenerated: false,
+        targetBloomLevel: targetLevel,
+      };
+    }
+
+    // 미사용 기출 선지가 없을 때: Bloom 단계에 맞는 AI 생성 확인 문제 또는 명시적 기존 선지 재확인
+    const cleanExp = (primaryOpt?.explanation ?? '').trim();
+    if (targetLevel === 'apply' && cleanExp.length >= 12) {
+      const thinkerLead = thinkers[0] || session.conceptName;
+      return {
+        type: 'ox_quiz',
+        prompt: `[사례 적용] ${thinkerLead}의 입장("${cleanExp.slice(0, 60)}")에 비추어 볼 때, 처음 체크했던 선지 판단 기준을 새로운 상황에도 동일하게 적용할 수 있다.`,
+        choices: ['O (옳은 선지)', 'X (틀린 선지)'],
+        correctAnswer: 'O',
+        sourceLabel: '[AI 생성 확인 문제 · 적용 단계]',
+        isAiGenerated: true,
+        targetBloomLevel: 'apply',
+      };
+    }
+
+    return {
+      type: 'ox_quiz',
+      prompt: primaryOpt?.optionText ?? '',
+      choices: ['O (옳은 선지)', 'X (틀린 선지)'],
+      correctAnswer: primaryOpt?.correctJudgment ? 'O' : 'X',
+      sourceLabel: '[기존 선지 다시 확인하기]',
+      isAiGenerated: false,
+      isReviewRepeat: true,
+      targetBloomLevel: targetLevel,
+    };
+  };
 
   // 1. 재평가(start_evaluation / retry_evaluation) 응답 채점 및 루프 처리
   if (
@@ -606,14 +727,16 @@ export async function processTutorTurn(params: {
             session.currentBloomLevel === 'unknown'
               ? 'remember'
               : session.currentBloomLevel,
-          learningStage: 'evaluation',
-          diagnosisReason: '평가 중 추가 힌트 요청 — 지원 강도 상향',
+          learningStage: 'scaffolding',
+          diagnosisReason: '평가 중 힌트 요청 — 학습 단계로 복귀해 개념 보완 후 새 문항 평가',
           supportType: 'hint',
           scaffoldingIntensity: 'high',
-          message: `괜찮아요! 판단 근거를 먼저 짚어드릴게요.\n\n**핵심 해설**: "${evalOpt?.explanation ?? ''}"\n\n이 기준을 바탕으로 아래 선지가 **O(옳음)**인지 **X(틀림)**인지 골라볼까요?`,
-          quickReplies: ['O (옳은 선지)', 'X (틀린 선지)'],
-          interactiveActivity: activity,
-          nextAction: 'retry_evaluation',
+          message: `잠깐 학습 단계로 돌아가 핵심 원리부터 짚어볼게요!\n\n**핵심 해설 기준:** "${evalOpt?.explanation ?? ''}"\n\n이 원리를 이해하셨다면, **새로운 확인 문항**으로 다시 점검해 볼까요?`,
+          quickReplies: [
+            '이해했어요, 새 확인 문제 풀래요',
+            '조금 더 쉽게 설명해 주세요',
+          ],
+          nextAction: 'continue_scaffolding',
           isCompleted: false,
           isMock: true,
           apiFallbackReason,
@@ -652,24 +775,22 @@ export async function processTutorTurn(params: {
         };
       }
 
-      // 목표 미도달 → 부족한 부분 진단 + 추가 스캐폴딩 후 재평가
+      // 목표 미도달 → 학습 단계로 복귀해 오개념 원인 설명 후 새 문항 재평가 유도
       return {
         bloomLevel:
           session.currentBloomLevel === 'unknown'
             ? 'remember'
             : session.currentBloomLevel,
-        learningStage: 'evaluation',
-        diagnosisReason: '재평가 미도달 — 오답 근거 안내 및 재평가 루프',
+        learningStage: 'scaffolding',
+        diagnosisReason: '재평가 미도달 — 학습 단계 복귀 후 새 문항으로 재평가',
         supportType: 'feedback',
         scaffoldingIntensity: 'high',
-        message: `아쉽지만 **${userAns}**가 아니에요. 왜 헷갈렸는지 같이 확인해 볼게요.\n\n**공식 해설 근거:** "${evalOpt?.explanation ?? ''}"\n\n이 조건에 비추어 다시 한 번 **O** 또는 **X**를 선택해 보세요.`,
+        message: `아쉽지만 **${userAns}**가 아니에요. 왜 헷갈렸는지 핵심 근거부터 다시 짚고 넘어갈게요.\n\n**공식 해설 근거:** "${evalOpt?.explanation ?? ''}"\n\n방금 짚은 기준을 정리했다면 **새로운 확인 문항**에 도전해 볼까요?`,
         quickReplies: [
-          'O (옳은 선지)',
-          'X (틀린 선지)',
-          '모르겠어요 · 힌트 주세요',
+          '이해했어요, 새 확인 문제 풀래요',
+          '조금 더 쉽게 설명해 주세요',
         ],
-        interactiveActivity: activity,
-        nextAction: 'retry_evaluation',
+        nextAction: 'continue_scaffolding',
         evaluationResult: {
           passed: false,
           wellUnderstood: '스스로 판단을 시도한 점이 좋아요.',
@@ -853,14 +974,20 @@ export async function processTutorTurn(params: {
       trimmed.includes('확인 문제') ||
       studentTurnCount >= 2
     ) {
-      const act = buildTransferActivity();
+      const targetLvl =
+        session.currentBloomLevel === 'apply' ? 'apply' : 'remember';
+      const act = buildTransferActivity(targetLvl);
       return {
-        bloomLevel: 'remember',
+        bloomLevel: targetLvl,
         learningStage: 'evaluation',
         diagnosisReason: '기초 개념 안내 후 확인 문항 평가 전환',
         supportType: 'quiz',
         scaffoldingIntensity: 'medium',
-        message: `좋아요! 방금 확인한 핵심 뜻을 바탕으로 **새로운 확인 선지**를 한 번 판단해 볼까요?`,
+        message: transferOpt
+          ? `좋아요! 방금 확인한 핵심 뜻을 바탕으로 **새로운 확인 선지**를 한 번 판단해 볼까요?`
+          : act.isAiGenerated
+            ? `좋아요! 방금 확인한 핵심 뜻을 바탕으로 **AI 생성 확인 문제**를 판단해 볼까요?`
+            : `좋아요! 방금 확인한 핵심 뜻을 바탕으로 **기존 선지를 다시 확인**해 볼까요?`,
         quickReplies: [
           'O (옳은 선지)',
           'X (틀린 선지)',
@@ -951,7 +1078,7 @@ export async function processTutorTurn(params: {
   }
 
   // 2-C. 개념을 정확히 설명했거나 적용 단계 연습을 원하는 응답 (학생 C 유형) → 적용(Apply) + 새로운 기출 선지 전이 평가
-  const applyActivity = buildTransferActivity();
+  const applyActivity = buildTransferActivity('apply');
   return {
     bloomLevel: 'apply',
     learningStage: 'evaluation',
@@ -965,7 +1092,13 @@ export async function processTutorTurn(params: {
       matched.length >= 2
         ? `**'${matched.slice(0, 2).join(', ')}'** 핵심 기준을 정확히 알고 계시네요! `
         : ''
-    }이제 힌트 없이 **새로운 기출 선지**에 배운 기준을 바로 적용해 볼까요?`,
+    }${
+      transferOpt
+        ? '이제 힌트 없이 **새로운 기출 선지**에 배운 기준을 바로 적용해 볼까요?'
+        : applyActivity.isAiGenerated
+          ? '이제 힌트 없이 아래 **AI 생성 확인 문제**에 배운 기준을 적용해 볼까요?'
+          : '이제 힌트 없이 **기존 선지를 다시 확인**해 볼까요?'
+    }`,
     quickReplies: [
       'O (옳은 선지)',
       'X (틀린 선지)',

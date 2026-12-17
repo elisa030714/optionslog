@@ -54,6 +54,7 @@ interface VercelRequest {
     lastAction?: string;
     lastActivity?: unknown;
     lastQuickReplies?: string[];
+    presentedPrompts?: string[];
     userMessage?: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   };
@@ -143,6 +144,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     lastAction = 'continue_scaffolding',
     lastActivity = null,
     lastQuickReplies = [],
+    presentedPrompts = [],
     userMessage = '',
     history = [],
   } = req.body || {};
@@ -185,7 +187,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 3. 질문과 선택지의 의미적 일치:
    - 한 문장 서술형 질문이나 Self-teaching을 요구할 때는 단어형 선택지를 넣지 말고 quickReplies를 [] 또는 ["힌트 먼저 볼래요"]로만 두세요.
    - OX 또는 선택형 평가 문항에는 명확한 정답·오답 선택지(["O (옳은 선지)", "X (틀린 선지)"])를 제공하세요.
-   - 만약 1, 2, 3번 객관식이나 선택형 질문을 냈다면, 반드시 interactiveActivity에 { "type": "term_select" 또는 "ox_quiz", "prompt": "...", "choices": ["보기1", "보기2", "보기3"], "correctAnswer": "choices 중 정확한 정답 문자열 1개" }를 채우고 quickReplies도 동일하게 맞추세요.
+   - 만약 1, 2, 3번 객관식이나 선택형 질문을 냈다면, 반드시 interactiveActivity에 { "type": "term_select" 또는 "ox_quiz", "prompt": "...", "choices": ["보기1", "보기2", "보기3"], "correctAnswer": "choices 중 정확한 정답 문자열 1개", "sourceLabel": "[AI 생성 확인 문제]", "isAiGenerated": true }를 채우고 quickReplies도 동일하게 맞추세요.
+   - presentedPrompts에 이미 나온 문항/선지/표현만 바꾼 동일 문장은 절대 "새로운 확인 선지"로 다시 출제하지 마세요. 새 확인 문항이 필요하면 검증된 해설(options[].explanation)을 바탕으로 새로운 사례/상황을 적용하는 문항을 만들고 sourceLabel에 "[AI 생성 확인 문제]"를 명시하세요.
+   - 평가 중에는 정답을 직접 암시하지 마세요. 힌트가 필요하거나 오답이면 learningStage를 "scaffolding"으로 돌려보내 개념을 설명한 뒤 다음 턴에 새 문항으로 재평가하세요.
    - 학생이 번호("1", "1번", "①" 등)나 해당 보기 내용을 답했을 때 correctAnswer(또는 정답 보기)와 일치하면 반드시 evaluationResult.passed: true, isCompleted: true, nextAction: "complete"로 판정하세요. 절대로 모든 보기를 오답 처리하지 마세요.
    - 선지의 정오(O/X) 판정은 반드시 입력 데이터의 options[].correctJudgment(true=O, false=X)를 기준으로 삼으세요.
    - 반드시 학습자의 직전 답변(studentReply)에서 맞은 점이나 혼동 지점을 구체적으로 언급하며 후속 질문을 생성하세요.
@@ -235,6 +239,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                   lastAction,
                   lastActivity,
                   lastQuickReplies,
+                  presentedPrompts,
                   expectedCorrectAnswer:
                     lastActivity &&
                     typeof lastActivity === 'object' &&

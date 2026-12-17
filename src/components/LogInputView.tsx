@@ -49,7 +49,9 @@ export function LogInputView({
   onStartTutorForCluster,
 }: LogInputViewProps) {
   const [subStep, setSubStep] = useState<'omr' | 'analysis'>('omr');
-  const [expandedTextQNum, setExpandedTextQNum] = useState<number | null>(null);
+  const [expandedDetailQNum, setExpandedDetailQNum] = useState<number | null>(
+    null
+  );
 
   // 문항별 그룹핑 (01번 ~ 20번)
   const questionGroups = useMemo(() => {
@@ -231,7 +233,7 @@ export function LogInputView({
               (o) => inputsMap[o.optionId]?.selected
             );
             const isRowSelected = selectedInQ.length > 0;
-            const isTextOpen = expandedTextQNum === group.questionNumber;
+            const isDetailOpen = expandedDetailQNum === group.questionNumber;
 
             return (
               <div
@@ -248,12 +250,14 @@ export function LogInputView({
                         type="button"
                         className="v2-omr-text-toggle"
                         onClick={() =>
-                          setExpandedTextQNum(
-                            isTextOpen ? null : group.questionNumber
+                          setExpandedDetailQNum(
+                            isDetailOpen ? null : group.questionNumber
                           )
                         }
                       >
-                        {isTextOpen ? '선지 원문 닫기' : '선지 원문 보기'}
+                        {isDetailOpen
+                          ? '상세 닫기'
+                          : `이유·원문 (${selectedInQ.length})`}
                       </button>
                     )}
                   </div>
@@ -284,57 +288,56 @@ export function LogInputView({
                   </div>
                 </div>
 
-                {/* 선택한 선지가 있을 때만 간단히 헷갈린 이유 선택 */}
-                {isRowSelected && (
-                  <div className="v2-omr-reasons">
-                    {selectedInQ.map((opt) => {
-                      const currentReason =
-                        inputsMap[opt.optionId]?.difficultyReason ?? '';
-                      return (
-                        <div
-                          key={opt.optionId}
-                          className="v2-omr-reason-item"
-                        >
-                          <span className="v2-omr-reason-badge">
-                            {CIRCLE_NUMS[opt.optionNumber - 1]}번 선지
-                          </span>
-                          <select
-                            className="v2-reason-select"
-                            value={currentReason}
-                            onChange={(e) =>
-                              onChangeReason(
-                                opt,
-                                e.target.value as DifficultyReasonCode
-                              )
-                            }
-                            aria-label={`${group.questionNumber}번 ${opt.optionNumber}번 선지 헷갈린 이유`}
+                {/* 접이식 상세 설정: 헷갈린 이유(선택사항) + 선지 원문 */}
+                {isRowSelected && isDetailOpen && (
+                  <div className="v2-omr-detail-drawer">
+                    <div className="v2-omr-reasons">
+                      {selectedInQ.map((opt) => {
+                        const currentReason =
+                          inputsMap[opt.optionId]?.difficultyReason ?? '';
+                        return (
+                          <div
+                            key={opt.optionId}
+                            className="v2-omr-reason-item"
                           >
-                            <option value="">
-                              헷갈린 이유 선택 (선택사항)
-                            </option>
-                            {BLOOM_REASON_OPTIONS.map((r) => (
-                              <option key={r.code} value={r.code}>
-                                {r.label}
+                            <span className="v2-omr-reason-badge">
+                              {CIRCLE_NUMS[opt.optionNumber - 1]}번 선지
+                            </span>
+                            <select
+                              className="v2-reason-select"
+                              value={currentReason}
+                              onChange={(e) =>
+                                onChangeReason(
+                                  opt,
+                                  e.target.value as DifficultyReasonCode
+                                )
+                              }
+                              aria-label={`${group.questionNumber}번 ${opt.optionNumber}번 선지 헷갈린 이유`}
+                            >
+                              <option value="">
+                                헷갈린 이유 선택 (선택사항)
                               </option>
-                            ))}
-                          </select>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                              {BLOOM_REASON_OPTIONS.map((r) => (
+                                <option key={r.code} value={r.code}>
+                                  {r.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
 
-                {/* 필요 시 문항·선지 원문 펼쳐보기 */}
-                {isRowSelected && isTextOpen && (
-                  <div className="v2-omr-expanded-texts">
-                    {selectedInQ.map((opt) => (
-                      <div key={opt.optionId} className="v2-omr-opt-preview">
-                        <span className="v2-opt-num">
-                          {CIRCLE_NUMS[opt.optionNumber - 1]}
-                        </span>
-                        <span>{opt.optionText}</span>
-                      </div>
-                    ))}
+                    <div className="v2-omr-expanded-texts">
+                      {selectedInQ.map((opt) => (
+                        <div key={opt.optionId} className="v2-omr-opt-preview">
+                          <span className="v2-opt-num">
+                            {CIRCLE_NUMS[opt.optionNumber - 1]}
+                          </span>
+                          <span>{opt.optionText}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

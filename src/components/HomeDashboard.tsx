@@ -79,7 +79,9 @@ export function HomeDashboard({
     <div className="v2-page-container">
       {/* 상단 인사말 */}
       <header className="v2-page-header">
-        <p className="v2-eyebrow">생활과 윤리 · 나의 학습 대시보드</p>
+        <p className="v2-eyebrow">
+          생활과 윤리 · Bloom&apos;s Taxonomy 기반 AI 맞춤 복습
+        </p>
         <h1 className="v2-page-title">헷갈림을 이해로.</h1>
         <p className="v2-page-subtitle">
           헷갈린 선지를 모아 나에게 필요한 개념만 복습해요.
@@ -137,49 +139,35 @@ export function HomeDashboard({
 
         <div className="v2-hero-chart" aria-hidden="true">
           <svg
-            width="116"
-            height="92"
-            viewBox="0 0 116 92"
+            width="108"
+            height="84"
+            viewBox="0 0 108 84"
             fill="none"
             xmlns="http://www.w3.org/2000/svg"
           >
             <rect
-              x="8"
-              y="50"
+              x="6"
+              y="44"
               width="24"
-              height="36"
-              rx="6"
-              fill="rgba(255,255,255,0.45)"
+              height="34"
+              rx="7"
+              fill="rgba(255,255,255,0.42)"
             />
             <rect
-              x="44"
-              y="32"
+              x="42"
+              y="26"
               width="24"
-              height="54"
-              rx="6"
+              height="52"
+              rx="7"
               fill="rgba(255,255,255,0.68)"
             />
             <rect
-              x="80"
-              y="16"
+              x="78"
+              y="10"
               width="24"
-              height="70"
-              rx="6"
+              height="68"
+              rx="7"
               fill="#FFFFFF"
-            />
-            <path
-              d="M16 38 L54 18 L98 4"
-              stroke="#FFFFFF"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M90 3 L99 4 L96 13"
-              stroke="#FFFFFF"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
             />
           </svg>
         </div>
@@ -240,6 +228,7 @@ export function HomeDashboard({
           <div className="v2-priority-list">
             {clusters.slice(0, 4).map((c) => {
               const done = isConceptCompleted(c.conceptName);
+              const inProgress = isConceptInProgress(c.conceptName);
               return (
                 <button
                   key={c.conceptName}
@@ -249,10 +238,20 @@ export function HomeDashboard({
                 >
                   <div className="v2-priority-left">
                     <span className="v2-priority-name">{c.conceptName}</span>
-                    {done && <span className="v2-priority-done">완료</span>}
+                    {done ? (
+                      <span className="v2-priority-badge is-done">평가 통과</span>
+                    ) : inProgress ? (
+                      <span className="v2-priority-badge is-progress">
+                        학습 중
+                      </span>
+                    ) : (
+                      <span className="v2-priority-badge is-wait">복습 대기</span>
+                    )}
                   </div>
                   <span className="v2-priority-right">
-                    {c.selectedCount}개 선지 ›
+                    {inProgress
+                      ? '이어서 복습하기 ›'
+                      : `${c.selectedCount}개 선지 ›`}
                   </span>
                 </button>
               );

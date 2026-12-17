@@ -353,6 +353,23 @@ export function AiTutorView({
         turnMeta: resp,
       };
 
+      const nextPresentedIds = Array.from(
+        new Set([
+          ...(withUser.presentedOptionIds ?? []),
+          ...(resp.interactiveActivity?.relatedOptionId
+            ? [resp.interactiveActivity.relatedOptionId]
+            : []),
+        ])
+      );
+      const nextPresentedPrompts = Array.from(
+        new Set([
+          ...(withUser.presentedPrompts ?? []),
+          ...(resp.interactiveActivity?.prompt
+            ? [resp.interactiveActivity.prompt]
+            : []),
+        ])
+      );
+
       const nextStatus = resp.isCompleted ? '평가 통과' : '학습 중';
       const updatedSession: TutorSessionState = {
         ...withUser,
@@ -361,6 +378,8 @@ export function AiTutorView({
         scaffoldingIntensity: resp.scaffoldingIntensity,
         messages: [...withUser.messages, aiMsg],
         status: nextStatus,
+        presentedOptionIds: nextPresentedIds,
+        presentedPrompts: nextPresentedPrompts,
         finalEvaluationNote: resp.evaluationResult
           ? `${resp.evaluationResult.wellUnderstood} / ${resp.evaluationResult.toSupplement}`
           : withUser.finalEvaluationNote,
@@ -374,12 +393,23 @@ export function AiTutorView({
     }
   };
 
+  const stageGoalMap: Record<BloomLevel, string> = {
+    unknown: '현재 이해 수준 파악',
+    remember: '핵심 개념·주장 식별',
+    understand: '유사 입장 구별·설명',
+    apply: '새 기출·사례 적용',
+  };
+
   const bloomText =
     session.currentBloomLevel === 'unknown'
       ? BLOOM_SUBTITLE.unknown
       : `${BLOOM_SUBTITLE[session.currentBloomLevel]} ${
           session.status === '평가 통과' ? '완료' : '학습 중'
-        }`;
+        } · ${stageGoalMap[session.currentBloomLevel]}`;
+
+  const anotherCluster = clusters.find(
+    (c) => c.conceptName !== session.conceptName
+  );
 
   const fallbackReason =
     analyzeMode === 'api' && lastMeta?.isMock ? lastMeta.apiFallbackReason : undefined;
@@ -535,6 +565,10 @@ export function AiTutorView({
 
                 <div className="v2-result-grid">
                   <div className="v2-result-row">
+                    <span className="v2-result-label">복습한 개념</span>
+                    <span className="v2-result-val">{session.conceptName}</span>
+                  </div>
+                  <div className="v2-result-row">
                     <span className="v2-result-label">초기 진단 결과</span>
                     <span className="v2-result-val">
                       {session.initialDiagnosisNote || '오답 선지 기반 진단'}
@@ -601,6 +635,15 @@ export function AiTutorView({
                       }
                     >
                       {nextChallengeLabel} 단계 도전하기 →
+                    </button>
+                  )}
+                  {anotherCluster && (
+                    <button
+                      type="button"
+                      className="v2-btn-secondary"
+                      onClick={() => onSelectClusterToStart(anotherCluster)}
+                    >
+                      다른 개념 복습하기
                     </button>
                   )}
                   <button

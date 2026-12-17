@@ -263,15 +263,18 @@ export function MyLearningView({
                       {sess.status}
                     </span>
                   </div>
-                  <p className="v2-history-note">
-                    <span>최초 진단:</span>{' '}
-                    {sess.initialDiagnosisNote || '오답 선지 기반 분석'}
-                  </p>
                   {sess.finalEvaluationNote && (
                     <p className="v2-history-note">
                       <span>재평가 결과:</span> {sess.finalEvaluationNote}
                     </p>
                   )}
+                  <details className="v2-evidence-details">
+                    <summary>진단 근거 상세 보기</summary>
+                    <p className="v2-history-note">
+                      <span>최초 진단:</span>{' '}
+                      {sess.initialDiagnosisNote || '오답 선지 기반 분석'}
+                    </p>
+                  </details>
                 </div>
                 <button
                   type="button"

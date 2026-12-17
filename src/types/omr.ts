@@ -158,8 +158,11 @@ export interface InteractiveActivity {
   prompt: string;
   choices?: string[];           // ox_quiz 또는 term_select 선택지
   correctAnswer?: string;       // 정답 (검증용)
-  sourceLabel?: string;         // 검증된 기출 출처 또는 '[AI 연습 문항]' 명시
+  sourceLabel?: string;         // 검증된 기출 출처 또는 '[AI 생성 확인 문제]' 명시
   relatedOptionId?: string;
+  isAiGenerated?: boolean;
+  isReviewRepeat?: boolean;
+  targetBloomLevel?: BloomLevel;
 }
 
 /** AI 튜터의 구조화된 턴 응답 (Section 7) */
@@ -217,6 +220,8 @@ export interface TutorSessionState {
   status: MasteryStatus; // '학습 중' | '학습 필요' | '평가 통과'
   initialDiagnosisNote: string;
   finalEvaluationNote?: string;
+  presentedOptionIds?: string[]; // 세션 내 이미 출제·확인한 선지 ID 이력
+  presentedPrompts?: string[];   // 세션 내 이미 제시한 문항/사례/질문 원문 이력
   updatedAt: string;
 }
 
