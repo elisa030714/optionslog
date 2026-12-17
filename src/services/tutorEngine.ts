@@ -13,6 +13,7 @@ import type {
   BloomLevel,
   ConceptCluster,
   InteractiveActivity,
+  LearningStage,
   OmrOptionData,
   ScaffoldingIntensity,
   StudentOptionInput,
@@ -229,21 +230,27 @@ export function createInitialTutorSession(
   const thinkers = Array.from(new Set(options.flatMap((o) => o.thinkers ?? [])));
   const thinkerStr = thinkers.length > 0 ? thinkers.join('·') : cluster.conceptName;
 
-  let currentBloom: Exclude<BloomLevel, 'unknown'> =
-    cluster.initialBloomLevel === 'unknown'
-      ? 'understand'
-      : cluster.initialBloomLevel;
-  let intensity: ScaffoldingIntensity = 'medium';
+  // 진단 이전('unknown')에는 인지 단계를 확정하지 않음!
+  const currentBloom: BloomLevel = cluster.initialBloomLevel;
+  const learningStage: LearningStage =
+    currentBloom === 'unknown' ? 'diagnosis' : 'scaffolding';
+
+  // 문항 오답률에 따라 초기 스캐폴딩 강도 보정
+  const avgWrongRate =
+    options.reduce((s, o) => s + (o.questionWrongRate ?? 40), 0) /
+    Math.max(1, options.length);
+
+  let intensity: ScaffoldingIntensity =
+    avgWrongRate < 35 ? 'high' : 'medium';
   let firstMsgText = '';
   let quickReplies: string[] = [];
   let supportType: TutorTurnResponse['supportType'] = 'diagnosis';
   let interactiveActivity: InteractiveActivity | undefined;
 
-  if (cluster.initialBloomLevel === 'remember') {
-    currentBloom = 'remember';
+  if (currentBloom === 'remember') {
     intensity = 'high';
     supportType = 'example';
-    firstMsgText = `이번에는 **${cluster.conceptName}**의 핵심 뜻부터 부담 없이 가볍게 확인해 볼게요.\n\n선지("${primaryOpt?.optionText ?? ''}")를 보았을 때, **${thinkerStr}** 하면 가장 먼저 떠오르는 단어나 느낌을 골라볼까요?`;
+    firstMsgText = `**${cluster.conceptName}**의 핵심 뜻부터 부담 없이 가볍게 확인해 볼게요.\n\n선지("${primaryOpt?.optionText ?? ''}")를 보았을 때, **${thinkerStr}** 하면 가장 먼저 떠오르는 단어나 느낌을 골라볼까요?`;
     quickReplies = [
       '모르겠어요, 쉬운 예시로 알려주세요',
       '힌트 주세요',
@@ -256,9 +263,8 @@ export function createInitialTutorSession(
         '모르겠어요 (쉬운 설명 듣기)',
       ],
     };
-  } else if (cluster.initialBloomLevel === 'understand') {
-    currentBloom = 'understand';
-    intensity = 'medium';
+  } else if (currentBloom === 'understand') {
+    intensity = avgWrongRate < 35 ? 'high' : 'medium';
     supportType = 'comparison';
     const contrastNote =
       thinkers.length >= 2
@@ -272,8 +278,7 @@ export function createInitialTutorSession(
       '힌트 주세요',
       '모르겠어요',
     ];
-  } else if (cluster.initialBloomLevel === 'apply') {
-    currentBloom = 'apply';
+  } else if (currentBloom === 'apply') {
     intensity = 'low';
     supportType = 'hint';
     firstMsgText = `개념은 이미 이해하고 계시니, 실제 선지에 적용하는 연습만 하면 돼요!\n\n체크하신 선지(**"${primaryOpt?.optionText ?? ''}"**)의 문장에서 정오를 결정짓는 **핵심 단서나 조건**은 어느 부분이라고 보셨나요?`;
@@ -282,11 +287,10 @@ export function createInitialTutorSession(
       '힌트 주세요',
     ];
   } else {
-    // '어디서 헷갈렸는지 잘 모르겠어요' → 짧은 진단 질문 먼저 제시
-    currentBloom = 'remember';
+    // '어디서 헷갈렸는지 잘 모르겠어요' → 진단 전이므로 currentBloom = 'unknown' 유지
     intensity = 'medium';
     supportType = 'diagnosis';
-    firstMsgText = `어디에서 막혔는지 함께 찾아볼게요! 체크하신 **${primaryOpt?.questionNumber ?? ''}번 ${circleNumber(primaryOpt?.optionNumber ?? 1)}** 선지를 다시 보았을 때, 지금 기분에 가장 가까운 것은 무엇인가요?`;
+    firstMsgText = `어디에서 막혔는지 먼저 진단해 볼게요! 체크하신 **${primaryOpt?.questionNumber ?? ''}번 ${circleNumber(primaryOpt?.optionNumber ?? 1)}** 선지를 다시 보았을 때, 지금 느낌에 가장 가까운 것은 무엇인가요?`;
     quickReplies = [
       '용어나 사상가 뜻 자체가 잘 안 떠올라요 (기억)',
       '비슷한 사상가 주장과 자꾸 헷갈려요 (이해)',
@@ -304,6 +308,7 @@ export function createInitialTutorSession(
     }),
     turnMeta: {
       bloomLevel: currentBloom,
+      learningStage,
       diagnosisReason: cluster.diagnosisSummary,
       supportType,
       scaffoldingIntensity: intensity,
@@ -322,10 +327,52 @@ export function createInitialTutorSession(
     relatedOptionIds: cluster.relatedOptionIds,
     initialBloomLevel: cluster.initialBloomLevel,
     currentBloomLevel: currentBloom,
+    learningStage,
     scaffoldingIntensity: intensity,
     messages: [initialMsg],
     status: '학습 중',
     initialDiagnosisNote: cluster.diagnosisSummary,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * GPT API 모드에서는 첫 턴도 실제 /api/analyze를 호출해 맞춤형 진단/도입 질문을 생성한다.
+ * API 호출이 실패하면 Mock 초기 세션으로 폴백하되 apiFallbackReason을 기록한다.
+ */
+export async function initTutorSessionAsync(
+  examId: string,
+  cluster: ConceptCluster,
+  mode: 'mock' | 'api'
+): Promise<TutorSessionState> {
+  const baseSession = createInitialTutorSession(examId, cluster);
+  if (mode !== 'api') {
+    return baseSession;
+  }
+
+  const aiResp = await processTutorTurn({
+    session: { ...baseSession, messages: [] },
+    userMessage: '__INIT_SESSION__',
+    mode: 'api',
+  });
+
+  const firstMsg: TutorMessage = {
+    id: `msg_ai_${Date.now()}`,
+    sender: 'ai',
+    text: aiResp.message,
+    timestamp: new Date().toLocaleTimeString('ko-KR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+    turnMeta: aiResp,
+  };
+
+  return {
+    ...baseSession,
+    currentBloomLevel: aiResp.bloomLevel,
+    learningStage: aiResp.learningStage,
+    scaffoldingIntensity: aiResp.scaffoldingIntensity,
+    messages: [firstMsg],
     updatedAt: new Date().toISOString(),
   };
 }
@@ -350,6 +397,8 @@ export async function processTutorTurn(params: {
   const lastAiMeta = aiTurns[aiTurns.length - 1]?.turnMeta;
   const studentTurnCount =
     session.messages.filter((m) => m.sender === 'student').length + 1;
+
+  let apiFallbackReason: string | undefined;
 
   // GPT API 모드인 경우 /api/analyze (action: 'tutor_turn') 호출 시도
   if (mode === 'api') {
@@ -390,8 +439,18 @@ export async function processTutorTurn(params: {
       if (res.ok) {
         const data = (await res.json()) as Partial<TutorTurnResponse>;
         if (data.message && data.bloomLevel && data.nextAction) {
+          const derivedStage: LearningStage = data.isCompleted
+            ? 'completed'
+            : data.nextAction === 'start_evaluation' ||
+              data.nextAction === 'retry_evaluation'
+            ? 'evaluation'
+            : data.bloomLevel === 'unknown'
+            ? 'diagnosis'
+            : 'scaffolding';
+
           return {
             bloomLevel: data.bloomLevel,
+            learningStage: data.learningStage || derivedStage,
             diagnosisReason: data.diagnosisReason || session.initialDiagnosisNote,
             supportType: data.supportType || 'feedback',
             scaffoldingIntensity: data.scaffoldingIntensity || 'medium',
@@ -406,9 +465,17 @@ export async function processTutorTurn(params: {
             isMock: false,
           };
         }
+        apiFallbackReason = 'GPT 응답 형식이 불완전하여 Mock 모드로 전환됨';
+      } else {
+        const errBody = await res.json().catch(() => ({}));
+        apiFallbackReason =
+          (errBody as { error?: string }).error || `HTTP ${res.status} 오류`;
       }
-    } catch {
-      // API 오류 시 아래 Mock 적응형 엔진으로 안전하게 폴백
+    } catch (err) {
+      apiFallbackReason =
+        err instanceof Error
+          ? `네트워크/로컬 서버 연결 실패 (${err.message})`
+          : 'API 서버 연결 실패';
     }
   }
 
@@ -435,6 +502,7 @@ export async function processTutorTurn(params: {
       msg = `[데모 Mock 튜터 · 기억 단계로 진단] 좋아요! 뜻부터 가볍게 짚고 넘어가요.\n\n핵심 개념을 쉽게 풀면 **"${primaryOpt?.explanation ?? ''}"**라는 뜻이에요. 그렇다면 이 선지(**"${primaryOpt?.optionText ?? ''}"**)는 O(맞음)일까요, X(틀림)일까요?`;
       return {
         bloomLevel: nextLevel,
+        learningStage: 'evaluation',
         diagnosisReason: '초기 진단 결과 기초 개념 기억 보완 필요',
         supportType: 'quiz',
         scaffoldingIntensity: 'high',
@@ -450,6 +518,7 @@ export async function processTutorTurn(params: {
         nextAction: 'start_evaluation',
         isCompleted: false,
         isMock: true,
+        apiFallbackReason,
       };
     }
     if (trimmed.includes('적용') || trimmed.includes('대입')) {
@@ -462,6 +531,7 @@ export async function processTutorTurn(params: {
       );
       return {
         bloomLevel: nextLevel,
+        learningStage: 'evaluation',
         diagnosisReason: '초기 진단 결과 실전 선지 적용 훈련 필요',
         supportType: 'quiz',
         scaffoldingIntensity: 'low',
@@ -486,12 +556,14 @@ export async function processTutorTurn(params: {
         nextAction: 'start_evaluation',
         isCompleted: false,
         isMock: true,
+        apiFallbackReason,
       };
     }
 
     // Understand
     return {
       bloomLevel: 'understand',
+      learningStage: 'evaluation',
       diagnosisReason: '초기 진단 결과 유사 개념 구별 필요',
       supportType: 'comparison',
       scaffoldingIntensity: 'medium',
@@ -504,6 +576,7 @@ export async function processTutorTurn(params: {
       nextAction: 'start_evaluation',
       isCompleted: false,
       isMock: true,
+      apiFallbackReason,
     };
   }
 
@@ -526,6 +599,7 @@ export async function processTutorTurn(params: {
       if (!pickedO && !pickedX) {
         return {
           bloomLevel: session.currentBloomLevel,
+          learningStage: 'evaluation',
           diagnosisReason: '추가 힌트 요청',
           supportType: 'hint',
           scaffoldingIntensity: 'high',
@@ -535,6 +609,7 @@ export async function processTutorTurn(params: {
           nextAction: 'retry_evaluation',
           isCompleted: false,
           isMock: true,
+          apiFallbackReason,
         };
       }
 
@@ -544,6 +619,7 @@ export async function processTutorTurn(params: {
       if (passed) {
         return {
           bloomLevel: session.currentBloomLevel,
+          learningStage: 'completed',
           diagnosisReason: '재평가 문항 정확히 해결',
           supportType: 'feedback',
           scaffoldingIntensity: 'low',
@@ -557,12 +633,14 @@ export async function processTutorTurn(params: {
           },
           isCompleted: true,
           isMock: true,
+          apiFallbackReason,
         };
       }
 
       // 목표 미도달 → 추가 스캐폴딩 후 재평가
       return {
         bloomLevel: session.currentBloomLevel,
+        learningStage: 'evaluation',
         diagnosisReason: '재평가 미도달 — 추가 스캐폴딩 제공',
         supportType: 'feedback',
         scaffoldingIntensity: 'high',
@@ -577,6 +655,7 @@ export async function processTutorTurn(params: {
         },
         isCompleted: false,
         isMock: true,
+        apiFallbackReason,
       };
     }
 
@@ -596,6 +675,7 @@ export async function processTutorTurn(params: {
     if (passed) {
       return {
         bloomLevel: session.currentBloomLevel,
+        learningStage: 'completed',
         diagnosisReason: 'Self-teaching 핵심 개념 설명 확인',
         supportType: 'feedback',
         scaffoldingIntensity: 'low',
@@ -609,12 +689,14 @@ export async function processTutorTurn(params: {
         },
         isCompleted: true,
         isMock: true,
+        apiFallbackReason,
       };
     }
 
     // Self-teaching 미도달 시 추가 스캐폴딩 제공 후 재평가
     return {
       bloomLevel: session.currentBloomLevel,
+      learningStage: 'evaluation',
       diagnosisReason: 'Self-teaching 보완 필요 — 추가 힌트 제공',
       supportType: 'hint',
       scaffoldingIntensity: 'high',
@@ -634,6 +716,7 @@ export async function processTutorTurn(params: {
       },
       isCompleted: false,
       isMock: true,
+      apiFallbackReason,
     };
   }
 
@@ -641,6 +724,7 @@ export async function processTutorTurn(params: {
   if (isAskingHelp) {
     return {
       bloomLevel: session.currentBloomLevel,
+      learningStage: 'evaluation',
       diagnosisReason: '학습자 도움 요청에 따른 Contingency 스캐폴딩 상향',
       supportType: 'example',
       scaffoldingIntensity: 'high',
@@ -656,6 +740,7 @@ export async function processTutorTurn(params: {
       nextAction: 'start_evaluation',
       isCompleted: false,
       isMock: true,
+      apiFallbackReason,
     };
   }
 
@@ -663,6 +748,7 @@ export async function processTutorTurn(params: {
   if (session.currentBloomLevel === 'remember') {
     return {
       bloomLevel: 'remember',
+      learningStage: 'evaluation',
       diagnosisReason: '기억 단계 확인 — OX 퀴즈 재평가 전환',
       supportType: 'quiz',
       scaffoldingIntensity: 'medium',
@@ -678,6 +764,7 @@ export async function processTutorTurn(params: {
       nextAction: 'start_evaluation',
       isCompleted: false,
       isMock: true,
+      apiFallbackReason,
     };
   }
 
@@ -689,6 +776,7 @@ export async function processTutorTurn(params: {
     );
     return {
       bloomLevel: 'apply',
+      learningStage: 'evaluation',
       diagnosisReason: '적용 단계 확인 — 유사 기출 선지 전이 평가',
       supportType: 'quiz',
       scaffoldingIntensity: 'low',
@@ -713,12 +801,14 @@ export async function processTutorTurn(params: {
       nextAction: 'start_evaluation',
       isCompleted: false,
       isMock: true,
+      apiFallbackReason,
     };
   }
 
   // Understand → Self-teaching
   return {
     bloomLevel: 'understand',
+    learningStage: 'evaluation',
     diagnosisReason: '이해 단계 확인 — Self-teaching 재평가 전환',
     supportType: 'self_teaching',
     scaffoldingIntensity: 'low',
@@ -731,6 +821,7 @@ export async function processTutorTurn(params: {
     nextAction: 'start_evaluation',
     isCompleted: false,
     isMock: true,
+    apiFallbackReason,
   };
 }
 

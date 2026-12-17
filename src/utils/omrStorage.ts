@@ -160,7 +160,7 @@ export function loadBloomMasteryMap(): Record<string, ConceptBloomProgress> {
  */
 export function updateConceptBloomMastery(params: {
   conceptName: string;
-  level: Exclude<BloomLevel, 'unknown'>;
+  level: BloomLevel;
   status: MasteryStatus;
   initialDiagnosis?: string;
   latestResultSummary: string;
@@ -173,15 +173,16 @@ export function updateConceptBloomMastery(params: {
     remember: '미평가',
     understand: '미평가',
     apply: '미평가',
-    initialDiagnosis: initialDiagnosis || `${level} 단계 점검 시작`,
+    initialDiagnosis: initialDiagnosis || '수준 진단 중',
     latestResultSummary,
     recommendedNextGoal: '',
     updatedAt: new Date().toISOString(),
   };
 
+  // 실제 진단 이전('unknown')에는 하위 인지 단계 상태를 임의로 확정하지 않음
   const updated: ConceptBloomProgress = {
     ...existing,
-    [level]: status,
+    ...(level !== 'unknown' ? { [level]: status } : {}),
     initialDiagnosis: initialDiagnosis || existing.initialDiagnosis,
     latestResultSummary,
     updatedAt: new Date().toISOString(),

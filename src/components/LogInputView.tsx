@@ -1,20 +1,19 @@
 /**
  * @file src/components/LogInputView.tsx
- * @description [5-2. 오답 등록 (Log)]
- * 시험 연도·회차 선택 → OMR 빠른 선지 다중 체크 → 헷갈린 이유(Bloom 3단계 + 수준 진단) 선택 →
- * 공통 개념 자동 그룹화 및 복습 우선순위 추천 화면입니다.
+ * @description 선지로그 2.0 오답 등록 및 취약 개념 분석 화면
+ * Sub-step A (OMR 선택): 깔끔한 OMR 번호 체크 + 하단 고정 '취약 개념 분석 →' 바
+ * Sub-step B (취약 개념 분석): 순위별 취약 개념 카드 + 그룹화 근거 + '추천 개념부터 복습하기 →'
  */
 
-import { useState } from 'react';
-import type {
-  ConceptCluster,
-  DifficultyReasonCode,
-  ExamRoundInfo,
-  OmrOptionData,
-  StudentOptionInput,
+import { useMemo, useState } from 'react';
+import {
+  BLOOM_REASON_OPTIONS,
+  type ConceptCluster,
+  type DifficultyReasonCode,
+  type ExamRoundInfo,
+  type OmrOptionData,
+  type StudentOptionInput,
 } from '../types/omr';
-import { BLOOM_REASON_OPTIONS } from '../types/omr';
-import { ArrowRightIcon, CheckCircleIcon } from './Icons';
 
 interface LogInputViewProps {
   availableYears: number[];
@@ -26,10 +25,9 @@ interface LogInputViewProps {
   clusters: ConceptCluster[];
   onChangeYear: (year: number) => void;
   onChangeExamType: (type: '6월 모의평가' | '9월 모의평가' | '수능') => void;
-  onToggleOption: (option: OmrOptionData) => void;
-  onChangeReason: (option: OmrOptionData, reason: DifficultyReasonCode) => void;
+  onToggleOption: (opt: OmrOptionData) => void;
+  onChangeReason: (opt: OmrOptionData, reason: DifficultyReasonCode) => void;
   onClearExamSelections: () => void;
-  onLoadDemoSelections: () => void;
   onStartTutorForCluster: (cluster: ConceptCluster) => void;
 }
 
@@ -48,181 +46,296 @@ export function LogInputView({
   onToggleOption,
   onChangeReason,
   onClearExamSelections,
-  onLoadDemoSelections,
   onStartTutorForCluster,
 }: LogInputViewProps) {
-  const [showTextMap, setShowTextMap] = useState<Record<number, boolean>>({});
-  const [filterQuestion, setFilterQuestion] = useState<number | 'all'>('all');
+  const [subStep, setSubStep] = useState<'omr' | 'analysis'>('omr');
+  const [expandedTextQNum, setExpandedTextQNum] = useState<number | null>(null);
 
-  const questionNumbers = Array.from(
-    new Set(examOptions.map((o) => o.questionNumber))
-  ).sort((a, b) => a - b);
+  // 문항별 그룹핑 (01번 ~ 20번)
+  const questionGroups = useMemo(() => {
+    const map = new Map<number, OmrOptionData[]>();
+    for (const opt of examOptions) {
+      const arr = map.get(opt.questionNumber) ?? [];
+      arr.push(opt);
+      map.set(opt.questionNumber, arr);
+    }
+    return Array.from(map.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([qNum, opts]) => ({
+        questionNumber: qNum,
+        options: opts.sort((a, b) => a.optionNumber - b.optionNumber),
+      }));
+  }, [examOptions]);
 
-  const visibleQuestionNumbers =
-    filterQuestion === 'all'
-      ? questionNumbers
-      : questionNumbers.filter((n) => n === filterQuestion);
-
-  const selectedOptions = examOptions.filter(
-    (o) => inputsMap[o.optionId]?.selected
+  const selectedOptionsInExam = useMemo(
+    () => examOptions.filter((opt) => inputsMap[opt.optionId]?.selected),
+    [examOptions, inputsMap]
   );
 
-  return (
-    <div className="v2-page-wrap">
-      <header className="v2-page-header">
-        <div>
-          <p className="v2-eyebrow">오답 등록 · 생활과 윤리</p>
-          <h1 className="v2-page-title">헷갈린 선지를 빠르게 체크하세요</h1>
-        </div>
-        <div className="v2-header-btns">
-          <button
-            type="button"
-            className="v2-btn-outline"
-            onClick={onLoadDemoSelections}
-          >
-            시연용 예시 체크
-          </button>
-          {selectedOptions.length > 0 && (
+  // Sub-step B: 취약 개념 분석 결과 화면 (Mockup 3)
+  if (subStep === 'analysis') {
+    const topCluster = clusters[0];
+    return (
+      <div className="v2-page-container">
+        <div className="v2-analysis-card">
+          <div className="v2-analysis-head">
+            <div>
+              <h1 className="v2-analysis-title">나의 취약 개념 분석</h1>
+              <p className="v2-analysis-subtitle">
+                선택한 {selectedOptionsInExam.length}개 선지를 분석하여{' '}
+                {clusters.length}개의 관련 복습 주제를 찾았어요.
+              </p>
+            </div>
             <button
               type="button"
-              className="v2-btn-ghost"
-              onClick={onClearExamSelections}
+              className="v2-link-muted"
+              onClick={() => setSubStep('omr')}
             >
-              선택 초기화
+              ← 선지 다시 선택하기
+            </button>
+          </div>
+
+          <div className="v2-rank-list">
+            {clusters.map((cluster, idx) => {
+              const firstOpt = examOptions.find(
+                (o) => o.optionId === cluster.relatedOptionIds[0]
+              );
+              const subTopic =
+                firstOpt?.questionTopic ||
+                firstOpt?.conceptTags?.slice(0, 2).join(' · ') ||
+                `${firstOpt?.thinkers?.join(', ') || cluster.conceptName} 핵심 개념`;
+
+              const reasonText =
+                cluster.distinctQuestionCount >= 2
+                  ? `서로 다른 ${cluster.distinctQuestionCount}개 문항에서 반복적으로 헷갈림이 나타나 우선 복습을 추천해요.`
+                  : cluster.selectedCount >= 2
+                    ? `관련 선지 ${cluster.selectedCount}개에서 헷갈림이 모여 우선 복습을 추천해요.`
+                    : cluster.diagnosisSummary;
+
+              return (
+                <button
+                  key={cluster.conceptName}
+                  type="button"
+                  className={`v2-rank-item ${idx === 0 ? 'is-top' : ''}`}
+                  onClick={() => onStartTutorForCluster(cluster)}
+                >
+                  <div className="v2-rank-top">
+                    <div className="v2-rank-left">
+                      <span className="v2-rank-badge">{idx + 1}</span>
+                      <div className="v2-rank-titles">
+                        <div className="v2-rank-name">{cluster.conceptName}</div>
+                        <div className="v2-rank-topic">{subTopic}</div>
+                      </div>
+                    </div>
+                    <span className="v2-rank-count">
+                      선지 {cluster.selectedCount}개
+                    </span>
+                  </div>
+
+                  {idx === 0 && (
+                    <div className="v2-rank-reason">{reasonText}</div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {topCluster && (
+            <button
+              type="button"
+              className="v2-btn-primary v2-btn-full v2-analysis-cta"
+              onClick={() => onStartTutorForCluster(topCluster)}
+            >
+              추천 개념부터 복습하기 →
             </button>
           )}
         </div>
-      </header>
+      </div>
+    );
+  }
 
-      {/* 시험 연도 / 회차 / 문항 번호 필터 바 */}
-      <section className="v2-card v2-exam-filter-bar">
-        <div className="v2-filter-field">
-          <label htmlFor="log-year">학년도</label>
-          <select
-            id="log-year"
-            value={selectedYear}
-            onChange={(e) => onChangeYear(Number(e.target.value))}
+  // Sub-step A: OMR 선지 체크 화면 (Mockup 2)
+  return (
+    <div className="v2-page-container v2-page-container--with-sticky">
+      {/* 시험 회차 선택 바 */}
+      <section className="v2-card v2-exam-selector-bar">
+        <div className="v2-selector-group">
+          <div className="v2-field">
+            <label htmlFor="v2-year-select">학년도</label>
+            <select
+              id="v2-year-select"
+              value={selectedYear}
+              onChange={(e) => onChangeYear(Number(e.target.value))}
+            >
+              {availableYears.map((y) => (
+                <option key={y} value={y}>
+                  {y}학년도
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="v2-field">
+            <label htmlFor="v2-exam-type-select">시험 회차</label>
+            <select
+              id="v2-exam-type-select"
+              value={selectedExamType}
+              onChange={(e) =>
+                onChangeExamType(
+                  e.target.value as '6월 모의평가' | '9월 모의평가' | '수능'
+                )
+              }
+            >
+              <option value="6월 모의평가">6월 모의평가</option>
+              <option value="9월 모의평가">9월 모의평가</option>
+              <option value="수능">대학수학능력시험</option>
+            </select>
+          </div>
+
+          <div className="v2-field">
+            <label>과목</label>
+            <div className="v2-subject-pill">{currentExam.subject}</div>
+          </div>
+        </div>
+
+        {selectedOptionsInExam.length > 0 && (
+          <button
+            type="button"
+            className="v2-btn-ghost"
+            onClick={onClearExamSelections}
           >
-            {availableYears.map((yr) => (
-              <option key={yr} value={yr}>
-                {yr}학년도
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="v2-filter-field">
-          <label htmlFor="log-exam">시험 회차</label>
-          <select
-            id="log-exam"
-            value={selectedExamType}
-            onChange={(e) =>
-              onChangeExamType(
-                e.target.value as '6월 모의평가' | '9월 모의평가' | '수능'
-              )
-            }
-          >
-            <option value="6월 모의평가">6월 모의평가</option>
-            <option value="9월 모의평가">9월 모의평가</option>
-            <option value="수능">수능</option>
-          </select>
-        </div>
-
-        <div className="v2-filter-field">
-          <label htmlFor="log-qnum">문항 번호</label>
-          <select
-            id="log-qnum"
-            value={filterQuestion}
-            onChange={(e) =>
-              setFilterQuestion(
-                e.target.value === 'all' ? 'all' : Number(e.target.value)
-              )
-            }
-          >
-            <option value="all">전체 1~{questionNumbers.length}번</option>
-            {questionNumbers.map((num) => (
-              <option key={num} value={num}>
-                {num}번 문항
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="v2-selected-count-pill">
-          선택한 선지 <strong>{selectedOptions.length}개</strong>
-        </div>
+            선택 초기화
+          </button>
+        )}
       </section>
 
-      {/* OMR 다중 체크 표 */}
-      <section className="v2-card">
-        <div className="v2-card-head-row">
-          <h2 className="v2-card-title">{currentExam.title}</h2>
-          <span className="v2-card-sub">한 문항에서 여러 선지 선택 가능</span>
+      {/* OMR 카드 본문 */}
+      <section className="v2-card v2-omr-sheet">
+        <div className="v2-omr-head">
+          <div>
+            <h1 className="v2-omr-title">
+              {selectedYear}학년도 {selectedExamType}
+            </h1>
+            <p className="v2-omr-subtitle">
+              {currentExam.subject} · 헷갈린 선지 선택
+            </p>
+          </div>
+          <span className="v2-omr-selected-count">
+            {selectedOptionsInExam.length}개 선택됨
+          </span>
         </div>
 
-        <div className="v2-omr-grid">
-          {visibleQuestionNumbers.map((qNum) => {
-            const qOpts = examOptions
-              .filter((o) => o.questionNumber === qNum)
-              .sort((a, b) => a.optionNumber - b.optionNumber);
-            const hasSelection = qOpts.some(
+        <div className="v2-omr-rows">
+          {questionGroups.map((group) => {
+            const selectedInQ = group.options.filter(
               (o) => inputsMap[o.optionId]?.selected
             );
-            const isTextOpen = Boolean(showTextMap[qNum]);
+            const isRowSelected = selectedInQ.length > 0;
+            const isTextOpen = expandedTextQNum === group.questionNumber;
 
             return (
               <div
-                key={qNum}
-                className={`v2-omr-row-box ${
-                  hasSelection ? 'has-selection' : ''
-                }`}
+                key={group.questionNumber}
+                className={`v2-omr-row ${isRowSelected ? 'has-selection' : ''}`}
               >
                 <div className="v2-omr-row-main">
-                  <div className="v2-omr-q-left">
-                    <span className="v2-omr-qnum">
-                      {String(qNum).padStart(2, '0')}번
+                  <div className="v2-omr-q-info">
+                    <span className="v2-omr-q-num">
+                      {String(group.questionNumber).padStart(2, '0')}번
                     </span>
-                    <button
-                      type="button"
-                      className="v2-peek-text-btn"
-                      onClick={() =>
-                        setShowTextMap((prev) => ({
-                          ...prev,
-                          [qNum]: !prev[qNum],
-                        }))
-                      }
-                    >
-                      {isTextOpen ? '원문 접기' : '선지 보기'}
-                    </button>
+                    {isRowSelected && (
+                      <button
+                        type="button"
+                        className="v2-omr-text-toggle"
+                        onClick={() =>
+                          setExpandedTextQNum(
+                            isTextOpen ? null : group.questionNumber
+                          )
+                        }
+                      >
+                        {isTextOpen ? '선지 원문 닫기' : '선지 원문 보기'}
+                      </button>
+                    )}
                   </div>
 
-                  <div className="v2-omr-bubbles">
-                    {qOpts.map((opt) => {
-                      const marked = Boolean(inputsMap[opt.optionId]?.selected);
+                  <div
+                    className="v2-omr-bubbles"
+                    role="group"
+                    aria-label={`${group.questionNumber}번 선지 선택`}
+                  >
+                    {group.options.map((opt) => {
+                      const isSelected = Boolean(
+                        inputsMap[opt.optionId]?.selected
+                      );
                       return (
                         <button
                           key={opt.optionId}
                           type="button"
-                          className={`v2-omr-bubble ${marked ? 'marked' : ''}`}
+                          className={`v2-omr-bubble ${
+                            isSelected ? 'selected' : ''
+                          }`}
                           onClick={() => onToggleOption(opt)}
-                          aria-pressed={marked}
+                          aria-pressed={isSelected}
                         >
-                          {CIRCLE_NUMS[opt.optionNumber - 1]}
+                          {opt.optionNumber}
                         </button>
                       );
                     })}
                   </div>
                 </div>
 
-                {isTextOpen && (
-                  <ul className="v2-omr-text-drawer">
-                    {qOpts.map((opt) => (
-                      <li key={opt.optionId}>
-                        <strong>{CIRCLE_NUMS[opt.optionNumber - 1]}</strong>{' '}
-                        {opt.optionText}
-                      </li>
+                {/* 선택한 선지가 있을 때만 간단히 헷갈린 이유 선택 */}
+                {isRowSelected && (
+                  <div className="v2-omr-reasons">
+                    {selectedInQ.map((opt) => {
+                      const currentReason =
+                        inputsMap[opt.optionId]?.difficultyReason ?? '';
+                      return (
+                        <div
+                          key={opt.optionId}
+                          className="v2-omr-reason-item"
+                        >
+                          <span className="v2-omr-reason-badge">
+                            {CIRCLE_NUMS[opt.optionNumber - 1]}번 선지
+                          </span>
+                          <select
+                            className="v2-reason-select"
+                            value={currentReason}
+                            onChange={(e) =>
+                              onChangeReason(
+                                opt,
+                                e.target.value as DifficultyReasonCode
+                              )
+                            }
+                            aria-label={`${group.questionNumber}번 ${opt.optionNumber}번 선지 헷갈린 이유`}
+                          >
+                            <option value="">
+                              헷갈린 이유 선택 (선택사항)
+                            </option>
+                            {BLOOM_REASON_OPTIONS.map((r) => (
+                              <option key={r.code} value={r.code}>
+                                {r.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* 필요 시 문항·선지 원문 펼쳐보기 */}
+                {isRowSelected && isTextOpen && (
+                  <div className="v2-omr-expanded-texts">
+                    {selectedInQ.map((opt) => (
+                      <div key={opt.optionId} className="v2-omr-opt-preview">
+                        <span className="v2-opt-num">
+                          {CIRCLE_NUMS[opt.optionNumber - 1]}
+                        </span>
+                        <span>{opt.optionText}</span>
+                      </div>
                     ))}
-                  </ul>
+                  </div>
                 )}
               </div>
             );
@@ -230,106 +343,26 @@ export function LogInputView({
         </div>
       </section>
 
-      {/* 선택한 선지별 Bloom 헷갈린 이유 선택 */}
-      {selectedOptions.length > 0 && (
-        <section className="v2-card">
-          <div className="v2-card-head-row">
-            <h2 className="v2-card-title">
-              어디에서 헷갈렸는지 알려주세요 (선택사항)
-            </h2>
-            <span className="v2-card-sub">
-              선택한 이유에 맞춰 AI가 기억·이해·적용 단계별로 다르게 도와줍니다
-            </span>
+      {/* 하단 고정 액션 바 */}
+      <div className="v2-sticky-bottom-bar">
+        <div className="v2-sticky-inner">
+          <div className="v2-sticky-copy">
+            <strong>헷갈린 선지 {selectedOptionsInExam.length}개</strong>
+            <span>AI가 관련 개념을 분석해 드려요.</span>
           </div>
-
-          <div className="v2-reason-rows">
-            {selectedOptions.map((opt) => {
-              const curReason = inputsMap[opt.optionId]?.difficultyReason ?? '';
-              return (
-                <div key={opt.optionId} className="v2-reason-item">
-                  <div className="v2-reason-opt-info">
-                    <span className="v2-q-chip">
-                      {opt.questionNumber}번 {CIRCLE_NUMS[opt.optionNumber - 1]}
-                    </span>
-                    <span className="v2-reason-opt-text">
-                      {opt.optionText === '원문 확인 필요'
-                        ? `${opt.questionTopic} (원문 확인 필요)`
-                        : opt.optionText}
-                    </span>
-                  </div>
-
-                  <select
-                    className="v2-reason-select"
-                    value={curReason}
-                    onChange={(e) =>
-                      onChangeReason(
-                        opt,
-                        e.target.value as DifficultyReasonCode
-                      )
-                    }
-                    aria-label={`${opt.questionNumber}번 ${opt.optionNumber}번 헷갈린 이유`}
-                  >
-                    <option value="">이유 선택 (미선택 시 AI가 진단)</option>
-                    {BLOOM_REASON_OPTIONS.map((r) => (
-                      <option key={r.code} value={r.code}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* 공통 개념 자동 그룹화 및 복습 우선순위 추천 */}
-      {clusters.length > 0 && (
-        <section className="v2-card v2-clusters-card">
-          <div className="v2-card-head-row">
-            <h2 className="v2-card-title">
-              공통 개념으로 묶인 복습 우선순위 ({clusters.length}개 개념)
-            </h2>
-            <span className="v2-card-sub">
-              여러 문항에 흩어진 헷갈린 선지를 개념별로 자동 연결했어요
-            </span>
-          </div>
-
-          <div className="v2-cluster-list">
-            {clusters.map((cluster, idx) => (
-              <div key={cluster.conceptName} className="v2-cluster-row">
-                <div className="v2-cluster-main">
-                  <div className="v2-cluster-badges">
-                    <span className="v2-rank-badge">추천 {idx + 1}순위</span>
-                    <span className="v2-pattern-chip">
-                      {cluster.repeatPatternLabel} ({cluster.selectedCount}개
-                      선지)
-                    </span>
-                  </div>
-                  <h3 className="v2-cluster-name">{cluster.conceptName}</h3>
-                  <p className="v2-cluster-reason">
-                    {cluster.recommendationReason}
-                  </p>
-                  <p className="v2-cluster-diag">
-                    <CheckCircleIcon size={14} />
-                    <span>{cluster.diagnosisSummary}</span>
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  className="v2-btn-primary"
-                  onClick={() => onStartTutorForCluster(cluster)}
-                >
-                  <span>AI 복습 시작</span>
-                  <ArrowRightIcon size={15} />
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+          <button
+            type="button"
+            className="v2-btn-primary"
+            disabled={selectedOptionsInExam.length === 0 || clusters.length === 0}
+            onClick={() => {
+              setSubStep('analysis');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          >
+            취약 개념 분석 →
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
-

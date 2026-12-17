@@ -6,6 +6,9 @@
 /** Bloom 개정 인지적 영역 (하위 3단계 집중 + 미분류 진단) */
 export type BloomLevel = 'remember' | 'understand' | 'apply' | 'unknown';
 
+/** AI 복습 상단 4단계 학습 진행 상태 (Bloom 인지 단계와 별도 관리) */
+export type LearningStage = 'diagnosis' | 'scaffolding' | 'evaluation' | 'completed';
+
 /** Bloom Mastery Map 4가지 상태 */
 export type MasteryStatus = '미평가' | '학습 필요' | '학습 중' | '평가 통과';
 
@@ -161,7 +164,8 @@ export interface InteractiveActivity {
 
 /** AI 튜터의 구조화된 턴 응답 (Section 7) */
 export interface TutorTurnResponse {
-  bloomLevel: Exclude<BloomLevel, 'unknown'>;
+  bloomLevel: BloomLevel;
+  learningStage: LearningStage;
   diagnosisReason: string;
   supportType:
     | 'diagnosis'
@@ -187,6 +191,7 @@ export interface TutorTurnResponse {
   };
   isCompleted: boolean;
   isMock: boolean;
+  apiFallbackReason?: string;
 }
 
 /** 대화 메시지 1개 */
@@ -205,7 +210,8 @@ export interface TutorSessionState {
   conceptName: string;
   relatedOptionIds: string[];
   initialBloomLevel: BloomLevel;
-  currentBloomLevel: Exclude<BloomLevel, 'unknown'>;
+  currentBloomLevel: BloomLevel; // 진단 전에는 'unknown' 유지
+  learningStage: LearningStage;
   scaffoldingIntensity: ScaffoldingIntensity;
   messages: TutorMessage[];
   status: MasteryStatus; // '학습 중' | '학습 필요' | '평가 통과'

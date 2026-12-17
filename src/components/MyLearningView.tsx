@@ -1,10 +1,8 @@
 /**
  * @file src/components/MyLearningView.tsx
- * @description [5-4. 학습 기록 (My Learning)]
- * - Bloom Mastery Map: 행(사상가/핵심 개념) × 열(기억 · 이해 · 적용)
- * - 4가지 상태(미평가 / 학습 필요 / 학습 중 / 평가 통과)를 아이콘과 텍스트로 병행 표시
- * - 상위 단계 통과 시 하위 단계 자동 통과 처리 금지
- * - 최초 진단과 재평가 결과 비교, 다음 학습 목표 및 추천 활동 제공
+ * @description 선지로그 2.0 학습 기록(My Learning) 화면
+ * Mockup 5 기준: 나의 개념 학습 지도(Bloom Mastery Map: 통과 솔리드 블루 / 학습 중 연블루 / 학습 필요 앰버 / 미평가 그레이) +
+ * 하단 '다음 학습 목표' 연블루 카드 + 학습 전후(최초 진단 vs 재평가) 이력
  */
 
 import type {
@@ -13,13 +11,6 @@ import type {
   MasteryStatus,
   TutorSessionState,
 } from '../types/omr';
-import {
-  AlertCircleIcon,
-  ArrowRightIcon,
-  CheckCircleIcon,
-  HelpCircleIcon,
-  RefreshIcon,
-} from './Icons';
 
 interface MyLearningViewProps {
   masteryMap: Record<string, ConceptBloomProgress>;
@@ -29,33 +20,64 @@ interface MyLearningViewProps {
   onResumeSession: (session: TutorSessionState) => void;
 }
 
-function MasteryStatusCell({ status }: { status: MasteryStatus }) {
-  const icon =
-    status === '평가 통과' ? (
-      <CheckCircleIcon size={14} />
-    ) : status === '학습 필요' ? (
-      <AlertCircleIcon size={14} />
-    ) : status === '학습 중' ? (
-      <RefreshIcon size={14} />
-    ) : (
-      <HelpCircleIcon size={14} />
+function renderCellContent(status: MasteryStatus) {
+  if (status === '평가 통과') {
+    return (
+      <>
+        <span className="v2-map-cell-icon" aria-hidden="true">
+          ✓
+        </span>
+        <span className="v2-map-cell-label">통과</span>
+      </>
     );
-
-  const cls =
-    status === '평가 통과'
-      ? 'cell-pass'
-      : status === '학습 필요'
-      ? 'cell-need'
-      : status === '학습 중'
-      ? 'cell-progress'
-      : 'cell-untested';
-
+  }
+  if (status === '학습 중') {
+    return (
+      <>
+        <span className="v2-map-cell-icon" aria-hidden="true">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="12" cy="12" r="10" />
+            <polyline points="12 6 12 12 16 14" />
+          </svg>
+        </span>
+        <span className="v2-map-cell-label">학습 중</span>
+      </>
+    );
+  }
+  if (status === '학습 필요') {
+    return (
+      <>
+        <span className="v2-map-cell-icon" aria-hidden="true">
+          !
+        </span>
+        <span className="v2-map-cell-label">학습 필요</span>
+      </>
+    );
+  }
   return (
-    <span className={`v2-mastery-pill ${cls}`}>
-      {icon}
-      <span>{status}</span>
-    </span>
+    <>
+      <span className="v2-map-cell-icon" aria-hidden="true">
+        –
+      </span>
+      <span className="v2-map-cell-label">미평가</span>
+    </>
   );
+}
+
+function getStatusClass(status: MasteryStatus): string {
+  if (status === '평가 통과') return 'is-passed';
+  if (status === '학습 중') return 'is-in-progress';
+  if (status === '학습 필요') return 'is-needs-study';
+  return 'is-untested';
 }
 
 export function MyLearningView({
@@ -65,11 +87,11 @@ export function MyLearningView({
   onStartTutorForCluster,
   onResumeSession,
 }: MyLearningViewProps) {
-  const sessionsList = Object.values(sessionsMap).sort(
-    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  const sessionList = Object.values(sessionsMap).sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt)
   );
 
-  // Mastery Map 행 구성: masteryMap에 기록된 개념 + 등록된 clusters 합집합
+  // Mastery Map에 표시할 개념 목록 (실제 기록된 개념 + 현재 분석된 클러스터 개념 통합)
   const conceptNames = Array.from(
     new Set([
       ...Object.keys(masteryMap),
@@ -77,161 +99,183 @@ export function MyLearningView({
     ])
   );
 
-  return (
-    <div className="v2-page-wrap">
-      <header className="v2-page-header">
-        <div>
-          <p className="v2-eyebrow">학습 기록 · Bloom Mastery Map</p>
-          <h1 className="v2-page-title">개념별 이해 수준과 학습 이력</h1>
-        </div>
-      </header>
+  // 다음 학습 목표 계산
+  const inProgressSession = sessionList.find((s) => s.status !== '평가 통과');
+  const nextCluster =
+    clusters.find((c) => {
+      const m = masteryMap[c.conceptName];
+      return !m || m.apply !== '평가 통과';
+    }) ?? clusters[0];
 
-      {/* 1. Bloom Mastery Map (개념 × 기억·이해·적용) */}
-      <section className="v2-card">
-        <div className="v2-card-head-row">
-          <h2 className="v2-card-title">개념별 학습 지도 (Bloom Mastery Map)</h2>
-          <span className="v2-card-sub">
-            실제 진단·재평가 결과만 반영됩니다 (상위 단계 통과 시 하위 단계 자동 통과 없음)
-          </span>
-        </div>
+  let goalTitle = '새로운 오답을 등록하고 학습 목표를 세워보세요';
+  let goalDesc =
+    '모의고사에서 헷갈렸던 선지를 체크하면 기억·이해·적용 단계별 성취도를 확인할 수 있어요.';
+  if (inProgressSession) {
+    goalTitle = `${inProgressSession.conceptName} 복습 이어서 완료하기`;
+    goalDesc =
+      inProgressSession.initialDiagnosisNote ||
+      '진행 중인 AI 복습 대화를 마치고 이해도 확인 평가를 통과해 보세요.';
+  } else if (nextCluster) {
+    const m = masteryMap[nextCluster.conceptName];
+    if (m && m.remember === '평가 통과' && m.understand === '평가 통과') {
+      goalTitle = `${nextCluster.conceptName}를 새로운 문제에 적용하기`;
+      goalDesc =
+        '핵심 개념을 기억하고 이해하는 평가를 통과했어요. 이제 적용 단계에 도전해 보세요.';
+    } else if (m && m.remember === '평가 통과') {
+      goalTitle = `${nextCluster.conceptName}의 핵심 입장 구별하기`;
+      goalDesc =
+        '기초 기억 확인을 마쳤어요. 유사 개념과의 차이를 이해하고 직접 설명해 보세요.';
+    } else {
+      goalTitle = `${nextCluster.conceptName} 핵심 개념 복습하기`;
+      goalDesc =
+        nextCluster.diagnosisSummary ||
+        '헷갈렸던 선지들의 공통 기준을 AI 튜터와 함께 정리해 보세요.';
+    }
+  }
+
+  return (
+    <div className="v2-page-container">
+      {/* 메인 Bloom Mastery Map 카드 */}
+      <section className="v2-card v2-mastery-card">
+        <header className="v2-mastery-head">
+          <h1 className="v2-mastery-title">나의 개념 학습 지도</h1>
+          <p className="v2-mastery-subtitle">Bloom Mastery Map</p>
+        </header>
 
         {conceptNames.length === 0 ? (
-          <div className="v2-empty-row">
-            아직 등록된 개념이 없습니다. '오답 등록'에서 헷갈린 선지를 체크해 보세요.
+          <div className="v2-empty-inline">
+            아직 평가되거나 등록된 개념이 없습니다. 오답 등록에서 헷갈린 선지를 먼저 체크해 보세요.
           </div>
         ) : (
-          <div className="v2-mastery-table-wrap">
-            <table className="v2-mastery-table">
-              <thead>
-                <tr>
-                  <th>사상가 / 핵심 개념</th>
-                  <th>기억 (Remember)</th>
-                  <th>이해 (Understand)</th>
-                  <th>적용 (Apply)</th>
-                  <th>다음 학습 목표</th>
-                </tr>
-              </thead>
-              <tbody>
-                {conceptNames.map((name) => {
-                  const row: ConceptBloomProgress = masteryMap[name] ?? {
-                    conceptName: name,
-                    remember: '미평가',
-                    understand: '미평가',
-                    apply: '미평가',
-                    initialDiagnosis: '평가 전',
-                    latestResultSummary: '복습 대기 중',
-                    recommendedNextGoal: 'AI 복습 시작하기',
-                    updatedAt: '',
-                  };
-                  const matchedCluster = clusters.find(
-                    (c) => c.conceptName === name
-                  );
+          <div className="v2-map-grid-wrap">
+            <div className="v2-map-header-row">
+              <span className="v2-map-col-head is-left">핵심 개념</span>
+              <span className="v2-map-col-head">기억</span>
+              <span className="v2-map-col-head">이해</span>
+              <span className="v2-map-col-head">적용</span>
+            </div>
 
-                  return (
-                    <tr key={name}>
-                      <td className="v2-mastery-concept-cell">
-                        <strong>{name}</strong>
-                      </td>
-                      <td>
-                        <MasteryStatusCell status={row.remember} />
-                      </td>
-                      <td>
-                        <MasteryStatusCell status={row.understand} />
-                      </td>
-                      <td>
-                        <MasteryStatusCell status={row.apply} />
-                      </td>
-                      <td className="v2-mastery-goal-cell">
-                        <span>{row.recommendedNextGoal}</span>
-                        {matchedCluster && (
+            <div className="v2-map-rows">
+              {conceptNames.map((name) => {
+                const progress: ConceptBloomProgress = masteryMap[name] ?? {
+                  conceptName: name,
+                  remember: '미평가',
+                  understand: '미평가',
+                  apply: '미평가',
+                  updatedAt: '',
+                };
+                const matchingCluster = clusters.find(
+                  (c) => c.conceptName === name
+                );
+                const matchingSession = sessionList.find(
+                  (s) => s.conceptName === name
+                );
+
+                const handleClickRow = () => {
+                  if (matchingSession) {
+                    onResumeSession(matchingSession);
+                  } else if (matchingCluster) {
+                    onStartTutorForCluster(matchingCluster);
+                  }
+                };
+
+                return (
+                  <div key={name} className="v2-map-row">
+                    <button
+                      type="button"
+                      className="v2-map-concept-btn"
+                      onClick={handleClickRow}
+                      disabled={!matchingSession && !matchingCluster}
+                    >
+                      {name}
+                    </button>
+
+                    {(['remember', 'understand', 'apply'] as const).map(
+                      (lvl) => {
+                        const st = progress[lvl];
+                        return (
                           <button
+                            key={lvl}
                             type="button"
-                            className="v2-link-btn"
-                            onClick={() =>
-                              onStartTutorForCluster(matchedCluster)
-                            }
+                            className={`v2-map-cell ${getStatusClass(st)}`}
+                            onClick={handleClickRow}
+                            disabled={!matchingSession && !matchingCluster}
                           >
-                            복습하기 →
+                            {renderCellContent(st)}
                           </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        );
+                      }
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
+
+        {/* 하단 다음 학습 목표 연블루 박스 */}
+        <div className="v2-next-goal-box">
+          <div className="v2-next-goal-eyebrow">다음 학습 목표</div>
+          <h2 className="v2-next-goal-title">{goalTitle}</h2>
+          <p className="v2-next-goal-desc">{goalDesc}</p>
+          {(inProgressSession || nextCluster) && (
+            <button
+              type="button"
+              className="v2-btn-primary"
+              onClick={() => {
+                if (inProgressSession) {
+                  onResumeSession(inProgressSession);
+                } else if (nextCluster) {
+                  onStartTutorForCluster(nextCluster);
+                }
+              }}
+            >
+              이어서 복습하기 →
+            </button>
+          )}
+        </div>
       </section>
 
-      {/* 2. 최초 진단 vs 재평가 결과 비교 및 최근 학습 이력 */}
-      <section className="v2-card">
-        <div className="v2-card-head-row">
-          <h2 className="v2-card-title">
-            최근 AI 복습 이력 (최초 진단 ↔ 재평가 비교)
-          </h2>
-        </div>
-
-        {sessionsList.length === 0 ? (
-          <div className="v2-empty-row">
-            진행한 AI 복습 대화가 아직 없습니다.
-          </div>
-        ) : (
-          <div className="v2-history-cards">
-            {sessionsList.map((sess) => (
-              <article key={sess.sessionId} className="v2-history-card">
-                <div className="v2-history-top">
-                  <div className="v2-history-title-group">
-                    <MasteryStatusCell status={sess.status} />
+      {/* 최근 학습 이력 (최초 진단 vs 재평가 변화) */}
+      {sessionList.length > 0 && (
+        <section className="v2-card" style={{ marginTop: '20px' }}>
+          <h2 className="v2-section-title">최근 학습 이력</h2>
+          <div className="v2-history-list">
+            {sessionList.slice(0, 5).map((sess) => (
+              <div key={sess.sessionId} className="v2-history-item">
+                <div className="v2-history-main">
+                  <div className="v2-history-top">
                     <strong>{sess.conceptName}</strong>
-                    <span className="v2-bloom-mini">
-                      {sess.currentBloomLevel === 'remember'
-                        ? '기억'
-                        : sess.currentBloomLevel === 'understand'
-                        ? '이해'
-                        : '적용'}{' '}
-                      단계
+                    <span
+                      className={`v2-status-pill ${
+                        sess.status === '평가 통과' ? 'is-pass' : 'is-active'
+                      }`}
+                    >
+                      {sess.status}
                     </span>
                   </div>
-                  <span className="v2-recent-date">
-                    {new Date(sess.updatedAt).toLocaleDateString('ko-KR')}
-                  </span>
-                </div>
-
-                <div className="v2-compare-before-after">
-                  <div className="v2-ba-box">
-                    <span className="v2-ba-label">최초 진단</span>
-                    <p>{sess.initialDiagnosisNote}</p>
-                  </div>
-                  <div className="v2-ba-box">
-                    <span className="v2-ba-label">재평가 결과</span>
-                    <p>
-                      {sess.finalEvaluationNote ??
-                        '아직 재평가 전입니다 (대화 이어하기 가능).'}
+                  <p className="v2-history-note">
+                    <span>최초 진단:</span>{' '}
+                    {sess.initialDiagnosisNote || '오답 선지 기반 분석'}
+                  </p>
+                  {sess.finalEvaluationNote && (
+                    <p className="v2-history-note">
+                      <span>재평가 결과:</span> {sess.finalEvaluationNote}
                     </p>
-                  </div>
+                  )}
                 </div>
-
-                <div className="v2-history-actions">
-                  <button
-                    type="button"
-                    className="v2-btn-outline-sm"
-                    onClick={() => onResumeSession(sess)}
-                  >
-                    <span>
-                      {sess.status === '평가 통과'
-                        ? '복습 대화 다시 보기'
-                        : '복습 이어서 하기'}
-                    </span>
-                    <ArrowRightIcon size={14} />
-                  </button>
-                </div>
-              </article>
+                <button
+                  type="button"
+                  className="v2-btn-secondary"
+                  onClick={() => onResumeSession(sess)}
+                >
+                  {sess.status === '평가 통과' ? '기록 보기' : '이어하기'}
+                </button>
+              </div>
             ))}
           </div>
-        )}
-      </section>
+        </section>
+      )}
     </div>
   );
 }
-

@@ -1,27 +1,23 @@
 /**
  * @file src/components/AiTutorView.tsx
- * @description [5-3. AI 복습 (AI Tutor)]
- * ChatGPT와 같은 대화형 인터페이스를 중심으로:
- * - 현재 복습 중인 개념, Bloom 단계(기억·이해·적용), 스캐폴딩 강도 표시
- * - 한 번에 하나의 핵심 질문 + 선택형/자유형 응답 + '모르겠어요', '힌트 주세요' 빠른 버튼
- * - 대화 중간 인터랙티브 퀴즈(OX / 용어 선택 / Self-teaching / 유사 기출)
- * - 우측 접이식 보조 패널(모바일 토글): 관련 선지 원문, 오답률/선택률, 검증된 해설 근거
- * - 목표 도달 시 학습 완료 카드 및 Bloom Mastery Map 자동 반영
+ * @description 선지로그 2.0 AI 복습(AI Tutor) 화면
+ * Mockup 4 기준: 상단 개념 헤더 + 4단계 진행 바(수준 진단 · 맞춤 학습 · 이해도 확인 · 완료) +
+ * 중앙 대화 영역(최대 너비 780px, Markdown·상황 박스 렌더링, 세로형 선택 답변 버튼) + 우측 접이식 참고 패널
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   BloomLevel,
   ConceptCluster,
+  LearningStage,
   MainNavTab,
   OmrOptionData,
   TutorMessage,
   TutorSessionState,
 } from '../types/omr';
-import { getOmrOptionById } from '../utils/omrStorage';
+import { getOptionsByExamId } from '../utils/omrStorage';
 import { processTutorTurn } from '../services/tutorEngine';
 import {
-  ArrowRightIcon,
   BookOpenIcon,
   CheckCircleIcon,
   SendIcon,
@@ -32,6 +28,7 @@ interface AiTutorViewProps {
   session: TutorSessionState | null;
   clusters: ConceptCluster[];
   analyzeMode: 'mock' | 'api';
+  isInitializing?: boolean;
   onSelectClusterToStart: (cluster: ConceptCluster) => void;
   onUpdateSession: (
     updated: TutorSessionState,
@@ -40,430 +37,546 @@ interface AiTutorViewProps {
   onNavigateTab: (tab: MainNavTab) => void;
 }
 
+const STAGE_STEPS: Array<{ key: LearningStage; label: string }> = [
+  { key: 'diagnosis', label: '수준 진단' },
+  { key: 'scaffolding', label: '맞춤 학습' },
+  { key: 'evaluation', label: '이해도 확인' },
+  { key: 'completed', label: '완료' },
+];
+
+const BLOOM_SUBTITLE: Record<BloomLevel, string> = {
+  unknown: '수준 진단 중',
+  remember: '기억 단계',
+  understand: '이해 단계',
+  apply: '적용 단계',
+};
+
 const CIRCLE_NUMS = ['①', '②', '③', '④', '⑤'];
 
-const BLOOM_LABELS: Record<Exclude<BloomLevel, 'unknown'>, string> = {
-  remember: 'Level 1 · 기억 (Remember)',
-  understand: 'Level 2 · 이해 (Understand)',
-  apply: 'Level 3 · 적용 (Apply)',
-};
+/** 인라인 **bold** 및 *italic* 마크다운을 React 노드로 변환 */
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <span key={idx} className="v2-md-muted">
+          {part.slice(1, -1)}
+        </span>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+/** 튜터 메시지용 경량 마크다운 + '생각해 볼 상황' 콜아웃 렌더러 */
+function TutorRichMessage({ text }: { text: string }) {
+  const lines = text.split('\n');
+  const blocks: Array<{ type: 'paragraph' | 'callout'; content: string[] }> =
+    [];
+
+  let currentPara: string[] = [];
+  let inCallout = false;
+  let calloutLines: string[] = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    if (
+      line.startsWith('생각해 볼 상황:') ||
+      line.startsWith('[생각해 볼 상황]') ||
+      line.startsWith('> ')
+    ) {
+      if (currentPara.length > 0) {
+        blocks.push({ type: 'paragraph', content: currentPara });
+        currentPara = [];
+      }
+      inCallout = true;
+      const cleaned = line
+        .replace(/^생각해 볼 상황:\s*/, '')
+        .replace(/^\[생각해 볼 상황\]\s*/, '')
+        .replace(/^>\s*/, '');
+      if (cleaned) calloutLines.push(cleaned);
+    } else if (inCallout && line.trim() === '') {
+      blocks.push({ type: 'callout', content: calloutLines });
+      calloutLines = [];
+      inCallout = false;
+    } else if (inCallout) {
+      calloutLines.push(line);
+    } else {
+      currentPara.push(line);
+    }
+  }
+
+  if (calloutLines.length > 0) {
+    blocks.push({ type: 'callout', content: calloutLines });
+  }
+  if (currentPara.length > 0) {
+    blocks.push({ type: 'paragraph', content: currentPara });
+  }
+
+  return (
+    <div className="v2-md-body">
+      {blocks.map((blk, bIdx) => {
+        if (blk.type === 'callout') {
+          return (
+            <div key={bIdx} className="v2-tutor-callout">
+              <div className="v2-tutor-callout-title">생각해 볼 상황</div>
+              <div className="v2-tutor-callout-text">
+                {blk.content.map((l, lIdx) => (
+                  <p key={lIdx}>{renderInlineMarkdown(l)}</p>
+                ))}
+              </div>
+            </div>
+          );
+        }
+        return (
+          <div key={bIdx} className="v2-md-para-group">
+            {blk.content.map((l, lIdx) =>
+              l.trim() === '' ? (
+                <div key={lIdx} className="v2-md-spacer" />
+              ) : (
+                <p key={lIdx} className="v2-md-p">
+                  {renderInlineMarkdown(l)}
+                </p>
+              )
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export function AiTutorView({
   session,
   clusters,
   analyzeMode,
+  isInitializing = false,
   onSelectClusterToStart,
   onUpdateSession,
   onNavigateTab,
 }: AiTutorViewProps) {
-  const [inputText, setInputText] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [isRefOpen, setIsRefOpen] = useState(false);
-  const [showExpMap, setShowExpMap] = useState<Record<string, boolean>>({});
+  const [inputValue, setInputValue] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [showRefPanel, setShowRefPanel] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const relatedOptions = useMemo(() => {
+    if (!session) return [] as OmrOptionData[];
+    const allExamOpts = getOptionsByExamId(session.examId);
+    const idSet = new Set(session.relatedOptionIds);
+    return allExamOpts.filter((o) => idSet.has(o.optionId));
+  }, [session]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [session?.messages.length, isLoading]);
+  }, [session?.messages.length, isSending, isInitializing]);
 
   if (!session) {
     return (
-      <div className="v2-page-wrap">
-        <div className="v2-empty-tutor-card">
-          <SparklesIcon size={28} />
-          <h2>복습할 개념을 선택해 주세요</h2>
-          <p>
-            오답을 등록한 뒤 개념을 선택하면, 기억·이해·적용 단계에 맞춘 1:1 AI 복습 대화가 시작됩니다.
+      <div className="v2-page-container">
+        <header className="v2-page-header">
+          <p className="v2-eyebrow">AI 복습 튜터</p>
+          <h1 className="v2-page-title">복습할 개념을 선택해 주세요</h1>
+          <p className="v2-page-subtitle">
+            오답 등록에서 헷갈린 선지를 체크하면 AI가 취약 개념을 자동으로 묶어드려요.
           </p>
-          {clusters.length > 0 ? (
-            <div className="v2-pick-cluster-list">
-              {clusters.slice(0, 4).map((c) => (
+        </header>
+
+        {clusters.length > 0 ? (
+          <section className="v2-card">
+            <h2 className="v2-section-title">바로 시작할 수 있는 복습 개념</h2>
+            <div className="v2-rank-list" style={{ marginTop: '14px' }}>
+              {clusters.map((cluster, idx) => (
                 <button
-                  key={c.conceptName}
+                  key={cluster.conceptName}
                   type="button"
-                  className="v2-priority-row-btn"
-                  onClick={() => onSelectClusterToStart(c)}
+                  className="v2-rank-item"
+                  onClick={() => onSelectClusterToStart(cluster)}
                 >
-                  <span className="v2-priority-row-name">{c.conceptName}</span>
-                  <span className="v2-priority-row-meta">
-                    {c.selectedCount}개 선지 · 복습 시작 ›
-                  </span>
+                  <div className="v2-rank-top">
+                    <div className="v2-rank-left">
+                      <span className="v2-rank-badge">{idx + 1}</span>
+                      <div className="v2-rank-titles">
+                        <div className="v2-rank-name">{cluster.conceptName}</div>
+                        <div className="v2-rank-topic">
+                          {cluster.diagnosisSummary}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="v2-rank-count">
+                      선지 {cluster.selectedCount}개 →
+                    </span>
+                  </div>
                 </button>
               ))}
             </div>
-          ) : (
+          </section>
+        ) : (
+          <section className="v2-card v2-empty-card">
+            <p>아직 등록된 헷갈린 선지가 없습니다.</p>
             <button
               type="button"
               className="v2-btn-primary"
               onClick={() => onNavigateTab('log')}
             >
-              <span>오답 등록하러 가기</span>
-              <ArrowRightIcon size={16} />
+              오답 등록하러 가기 →
             </button>
-          )}
-        </div>
+          </section>
+        )}
       </div>
     );
   }
-
-  const relatedOptions = session.relatedOptionIds
-    .map((id) => getOmrOptionById(id))
-    .filter((o): o is OmrOptionData => Boolean(o));
 
   const lastAiMsg = [...session.messages]
     .reverse()
     .find((m) => m.sender === 'ai');
   const lastMeta = lastAiMsg?.turnMeta;
 
-  const handleSendReply = async (textToSend?: string) => {
-    const clean = (textToSend ?? inputText).trim();
-    if (!clean || isLoading) return;
+  // 최신 질문과 선택형 답변 항상 동기화
+  const stackedChoices = (() => {
+    if (session.status === '평가 통과' || lastMeta?.isCompleted) return [];
+    const activityChoices = lastMeta?.interactiveActivity?.choices ?? [];
+    const quick = lastMeta?.quickReplies ?? [];
+    const merged = [...quick];
+    for (const c of activityChoices) {
+      if (!merged.includes(c)) merged.push(c);
+    }
+    return merged;
+  })();
 
-    const studentMsg: TutorMessage = {
-      id: `msg_stu_${Date.now()}`,
+  const currentStage: LearningStage =
+    session.status === '평가 통과'
+      ? 'completed'
+      : session.learningStage ??
+        lastMeta?.learningStage ??
+        (session.currentBloomLevel === 'unknown' ? 'diagnosis' : 'scaffolding');
+
+  const currentStageIdx = STAGE_STEPS.findIndex((s) => s.key === currentStage);
+
+  const handleSend = async (textToSend: string) => {
+    const trimmed = textToSend.trim();
+    if (!trimmed || isSending || isInitializing) return;
+
+    const userMsg: TutorMessage = {
+      id: `msg_user_${Date.now()}`,
       sender: 'student',
-      text: clean,
+      text: trimmed,
       timestamp: new Date().toLocaleTimeString('ko-KR', {
         hour: '2-digit',
         minute: '2-digit',
       }),
     };
 
-    const nextMessages = [...session.messages, studentMsg];
-    const optimisticSession: TutorSessionState = {
+    const withUser: TutorSessionState = {
       ...session,
-      messages: nextMessages,
+      messages: [...session.messages, userMsg],
       updatedAt: new Date().toISOString(),
     };
-    onUpdateSession(optimisticSession);
-
-    if (!textToSend) setInputText('');
-    setIsLoading(true);
+    onUpdateSession(withUser);
+    setInputValue('');
+    setIsSending(true);
 
     try {
-      const turnRes = await processTutorTurn({
-        session: optimisticSession,
-        userMessage: clean,
+      const resp = await processTutorTurn({
+        session: withUser,
+        userMessage: trimmed,
         mode: analyzeMode,
       });
 
       const aiMsg: TutorMessage = {
         id: `msg_ai_${Date.now()}`,
         sender: 'ai',
-        text: turnRes.message,
+        text: resp.message,
         timestamp: new Date().toLocaleTimeString('ko-KR', {
           hour: '2-digit',
           minute: '2-digit',
         }),
-        turnMeta: {
-          bloomLevel: turnRes.bloomLevel,
-          diagnosisReason: turnRes.diagnosisReason,
-          supportType: turnRes.supportType,
-          scaffoldingIntensity: turnRes.scaffoldingIntensity,
-          quickReplies: turnRes.quickReplies,
-          interactiveActivity: turnRes.interactiveActivity,
-          nextAction: turnRes.nextAction,
-          evaluationResult: turnRes.evaluationResult,
-          isCompleted: turnRes.isCompleted,
-          isMock: turnRes.isMock,
-        },
+        turnMeta: resp,
       };
 
-      const nextStatus = turnRes.isCompleted
-        ? '평가 통과'
-        : turnRes.evaluationResult && !turnRes.evaluationResult.passed
-        ? '학습 필요'
-        : '학습 중';
-
-      const finalSession: TutorSessionState = {
-        ...optimisticSession,
-        currentBloomLevel: turnRes.bloomLevel,
-        scaffoldingIntensity: turnRes.scaffoldingIntensity,
-        messages: [...nextMessages, aiMsg],
+      const nextStatus = resp.isCompleted ? '평가 통과' : '학습 중';
+      const updatedSession: TutorSessionState = {
+        ...withUser,
+        currentBloomLevel: resp.bloomLevel,
+        learningStage: resp.learningStage,
+        scaffoldingIntensity: resp.scaffoldingIntensity,
+        messages: [...withUser.messages, aiMsg],
         status: nextStatus,
-        finalEvaluationNote: turnRes.evaluationResult
-          ? `${turnRes.evaluationResult.wellUnderstood} (${turnRes.evaluationResult.toSupplement})`
-          : optimisticSession.finalEvaluationNote,
+        finalEvaluationNote: resp.evaluationResult
+          ? `${resp.evaluationResult.wellUnderstood} / ${resp.evaluationResult.toSupplement}`
+          : withUser.finalEvaluationNote,
         updatedAt: new Date().toISOString(),
       };
 
-      onUpdateSession(
-        finalSession,
-        turnRes.evaluationResult ? turnRes.evaluationResult.passed : undefined
-      );
+      const evalPassed = resp.evaluationResult?.passed;
+      onUpdateSession(updatedSession, evalPassed);
     } finally {
-      setIsLoading(false);
+      setIsSending(false);
     }
   };
 
+  const bloomText =
+    session.currentBloomLevel === 'unknown'
+      ? BLOOM_SUBTITLE.unknown
+      : `${BLOOM_SUBTITLE[session.currentBloomLevel]} ${
+          session.status === '평가 통과' ? '완료' : '학습 중'
+        }`;
+
+  const fallbackReason =
+    analyzeMode === 'api' && lastMeta?.isMock ? lastMeta.apiFallbackReason : undefined;
+
   return (
-    <div className="v2-tutor-layout">
-      {/* 중앙 대화형 튜터 영역 */}
-      <div className="v2-tutor-main">
-        {/* 상단 현재 학습 상태 바 */}
-        <header className="v2-tutor-topbar">
-          <div className="v2-tutor-top-left">
-            <span className="v2-bloom-pill">
-              {BLOOM_LABELS[session.currentBloomLevel]}
-            </span>
-            <h1 className="v2-tutor-concept-title">{session.conceptName}</h1>
-            <span className="v2-scaffold-pill">
-              지원 강도:{' '}
-              {session.scaffoldingIntensity === 'high'
-                ? '높음 (자세한 힌트)'
-                : session.scaffoldingIntensity === 'medium'
-                ? '보통 (유도 질문)'
-                : '낮음 (독립 해결)'}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            className="v2-btn-outline-sm"
-            onClick={() => setIsRefOpen((prev) => !prev)}
-          >
-            <BookOpenIcon size={15} />
-            <span>
-              {isRefOpen
-                ? '선지·해설 패널 닫기'
-                : `연결 선지·해설 보기 (${relatedOptions.length})`}
-            </span>
-          </button>
-        </header>
-
-        {/* 대화 메시지 스크롤 영역 */}
-        <div className="v2-chat-scroll">
-          {session.messages.map((msg) => (
-            <div
-              key={msg.id}
-              className={`v2-msg-row ${
-                msg.sender === 'student' ? 'row-student' : 'row-ai'
-              }`}
-            >
-              {msg.sender === 'ai' && (
-                <div className="v2-ai-avatar">
-                  <SparklesIcon size={16} />
-                </div>
-              )}
-
-              <div
-                className={`v2-msg-bubble ${
-                  msg.sender === 'student' ? 'bubble-student' : 'bubble-ai'
-                }`}
-              >
-                {msg.sender === 'ai' && msg.turnMeta?.isMock && (
-                  <div className="v2-mock-caption">
-                    데모용 Mock 튜터 (GPT API 미연결 시 작동)
-                  </div>
-                )}
-
-                <div className="v2-msg-text">
-                  {msg.text.split('\n').map((line, idx) => (
-                    <p key={idx}>{line}</p>
-                  ))}
-                </div>
-
-                {/* 인라인 인터랙티브 퀴즈 / Self-teaching / 유사 기출 카드 */}
-                {msg.sender === 'ai' && msg.turnMeta?.interactiveActivity && (
-                  <div className="v2-inline-activity-card">
-                    <div className="v2-activity-head">
-                      <span className="v2-activity-type">
-                        {msg.turnMeta.interactiveActivity.type === 'ox_quiz'
-                          ? 'OX 개념 확인'
-                          : msg.turnMeta.interactiveActivity.type ===
-                            'transfer_option'
-                          ? '유사 기출 선지 적용'
-                          : msg.turnMeta.interactiveActivity.type ===
-                            'self_teaching'
-                          ? 'Self-teaching (내가 선생님 되어 설명하기)'
-                          : '핵심 개념 선택'}
-                      </span>
-                      {msg.turnMeta.interactiveActivity.sourceLabel && (
-                        <span className="v2-activity-source">
-                          {msg.turnMeta.interactiveActivity.sourceLabel}
-                        </span>
-                      )}
-                    </div>
-                    <p className="v2-activity-prompt">
-                      "{msg.turnMeta.interactiveActivity.prompt}"
-                    </p>
-                  </div>
-                )}
-
-                {/* 평가 결과 피드백 박스 */}
-                {msg.sender === 'ai' && msg.turnMeta?.evaluationResult && (
-                  <div
-                    className={`v2-eval-box ${
-                      msg.turnMeta.evaluationResult.passed
-                        ? 'eval-pass'
-                        : 'eval-retry'
-                    }`}
-                  >
-                    <div>
-                      <strong>잘 이해한 점:</strong>{' '}
-                      {msg.turnMeta.evaluationResult.wellUnderstood}
-                    </div>
-                    <div>
-                      <strong>보완할 점:</strong>{' '}
-                      {msg.turnMeta.evaluationResult.toSupplement}
-                    </div>
-                  </div>
-                )}
-
-                {/* 목표 도달 시 학습 완료 카드 */}
-                {msg.sender === 'ai' && msg.turnMeta?.isCompleted && (
-                  <div className="v2-complete-card">
-                    <div className="v2-complete-title">
-                      <CheckCircleIcon size={18} />
-                      <span>
-                        목표 도달! '{session.conceptName}' 복습이 학습 기록에 저장되었습니다.
-                      </span>
-                    </div>
-                    <div className="v2-complete-actions">
-                      <button
-                        type="button"
-                        className="v2-btn-primary-sm"
-                        onClick={() => onNavigateTab('learning')}
-                      >
-                        학습 기록 (Mastery Map) 확인 →
-                      </button>
-                      <button
-                        type="button"
-                        className="v2-btn-outline-sm"
-                        onClick={() => onNavigateTab('home')}
-                      >
-                        홈으로 돌아가기
-                      </button>
-                    </div>
-                  </div>
-                )}
+    <div className="v2-tutor-shell">
+      {/* 중앙 튜터 카드 (최대 너비 780px 중심) */}
+      <div className={`v2-tutor-main ${showRefPanel ? 'with-panel' : ''}`}>
+        <div className="v2-tutor-card">
+          {/* 상단 개념 헤더 */}
+          <header className="v2-tutor-header">
+            <div className="v2-tutor-header-left">
+              <div className="v2-tutor-sparkle-box">
+                <SparklesIcon size={18} />
+              </div>
+              <div>
+                <h1 className="v2-tutor-title">{session.conceptName}</h1>
+                <p className="v2-tutor-subtitle">
+                  생활과 윤리 · {bloomText}
+                </p>
               </div>
             </div>
-          ))}
 
-          {isLoading && (
-            <div className="v2-msg-row row-ai">
-              <div className="v2-ai-avatar">
-                <SparklesIcon size={16} />
-              </div>
-              <div className="v2-msg-bubble bubble-ai v2-loading-bubble">
-                응답을 분석해 다음 질문을 준비하고 있어요...
-              </div>
-            </div>
-          )}
-          <div ref={chatEndRef} />
-        </div>
-
-        {/* 빠른 선택형 응답 + 자유 입력창 */}
-        {session.status !== '평가 통과' && (
-          <div className="v2-chat-composer">
-            {lastMeta?.quickReplies && lastMeta.quickReplies.length > 0 && (
-              <div className="v2-quick-replies-row">
-                {lastMeta.quickReplies.map((qr, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    className="v2-quick-chip"
-                    disabled={isLoading}
-                    onClick={() => handleSendReply(qr)}
-                  >
-                    {qr}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <form
-              className="v2-chat-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSendReply();
-              }}
-            >
-              <input
-                type="text"
-                className="v2-chat-input"
-                placeholder="생각한 내용을 짧게 입력하거나 위 선택지를 눌러보세요..."
-                value={inputText}
-                disabled={isLoading}
-                onChange={(e) => setInputText(e.target.value)}
-              />
-              <button
-                type="submit"
-                className="v2-btn-primary"
-                disabled={isLoading || !inputText.trim()}
-              >
-                <SendIcon size={16} />
-                <span>전송</span>
-              </button>
-            </form>
-          </div>
-        )}
-      </div>
-
-      {/* 우측 접이식 참고 패널 (연결된 선지 원문·오답률·검증 해설) */}
-      {isRefOpen && (
-        <aside className="v2-tutor-ref-panel">
-          <div className="v2-ref-panel-head">
-            <h3>연결된 선지 및 해설 근거</h3>
             <button
               type="button"
-              className="v2-btn-ghost"
-              onClick={() => setIsRefOpen(false)}
+              className={`v2-ref-toggle-btn ${showRefPanel ? 'active' : ''}`}
+              onClick={() => setShowRefPanel((prev) => !prev)}
+              title="관련 선지 및 해설 보기"
+              aria-label="관련 선지 및 해설 보기"
             >
-              닫기
+              <BookOpenIcon size={18} />
             </button>
-          </div>
+          </header>
 
-          <div className="v2-ref-options-list">
-            {relatedOptions.map((opt) => {
-              const isExpOpen = Boolean(showExpMap[opt.optionId]);
+          {/* 4단계 학습 진행 상태 바 (수준 진단 · 맞춤 학습 · 이해도 확인 · 완료) */}
+          <div className="v2-stage-bar" aria-label="복습 진행 단계">
+            {STAGE_STEPS.map((st, idx) => {
+              const isDone = idx < currentStageIdx;
+              const isCurrent = idx === currentStageIdx;
               return (
-                <div key={opt.optionId} className="v2-ref-option-card">
-                  <div className="v2-ref-meta-row">
-                    <span className="v2-q-chip">
-                      {opt.questionNumber}번 {CIRCLE_NUMS[opt.optionNumber - 1]}
-                    </span>
-                    {opt.questionWrongRate !== undefined && (
-                      <span className="v2-rate-badge">
-                        오답률 {opt.questionWrongRate}%
-                      </span>
-                    )}
-                    {opt.optionChoiceRate !== undefined && (
-                      <span className="v2-rate-badge">
-                        선택률 {opt.optionChoiceRate}%
-                      </span>
-                    )}
-                  </div>
-                  <p className="v2-ref-opt-text">"{opt.optionText}"</p>
-                  <button
-                    type="button"
-                    className="v2-link-btn"
-                    onClick={() =>
-                      setShowExpMap((prev) => ({
-                        ...prev,
-                        [opt.optionId]: !prev[opt.optionId],
-                      }))
-                    }
-                  >
-                    {isExpOpen ? '▲ 해설 접기' : '▼ 정답 및 해설 보기'}
-                  </button>
-                  {isExpOpen && (
-                    <div className="v2-ref-exp-box">
-                      <div>
-                        <strong>판단:</strong>{' '}
-                        {opt.correctJudgment ? '옳은 선지 (O)' : '틀린 선지 (X)'}
-                      </div>
-                      <p>{opt.explanation}</p>
-                    </div>
-                  )}
+                <div
+                  key={st.key}
+                  className={`v2-stage-step ${
+                    isCurrent ? 'is-current' : isDone ? 'is-done' : ''
+                  }`}
+                >
+                  <div className="v2-stage-line" />
+                  <span className="v2-stage-label">{st.label}</span>
                 </div>
               );
             })}
           </div>
-        </aside>
-      )}
+
+          {fallbackReason && (
+            <div className="v2-fallback-notice" role="status">
+              GPT API 연결에 일시적 문제가 있어 로컬 튜터로 이어서 진행합니다. (사유:{' '}
+              {fallbackReason})
+            </div>
+          )}
+
+          {/* 대화 메시지 영역 */}
+          <div className="v2-chat-scroll">
+            {isInitializing ? (
+              <div className="v2-msg-row ai">
+                <div className="v2-msg-avatar">
+                  <SparklesIcon size={15} />
+                </div>
+                <div className="v2-msg-bubble ai">
+                  <span className="v2-typing-text">
+                    GPT 튜터가 선지와 오답 데이터를 분석해 첫 질문을 준비하고 있어요...
+                  </span>
+                </div>
+              </div>
+            ) : (
+              session.messages.map((msg) => {
+                const isAi = msg.sender === 'ai';
+                return (
+                  <div
+                    key={msg.id}
+                    className={`v2-msg-row ${isAi ? 'ai' : 'user'}`}
+                  >
+                    {isAi && (
+                      <div className="v2-msg-avatar" aria-hidden="true">
+                        <SparklesIcon size={15} />
+                      </div>
+                    )}
+                    <div className={`v2-msg-bubble ${isAi ? 'ai' : 'user'}`}>
+                      {isAi ? (
+                        <TutorRichMessage text={msg.text} />
+                      ) : (
+                        <p className="v2-user-text">{msg.text}</p>
+                      )}
+
+                      {/* 활성화된 연습/평가 문항 카드 */}
+                      {isAi && msg.turnMeta?.interactiveActivity?.prompt && (
+                        <div className="v2-activity-box">
+                          {msg.turnMeta.interactiveActivity.sourceLabel && (
+                            <span className="v2-activity-source">
+                              {msg.turnMeta.interactiveActivity.sourceLabel}
+                            </span>
+                          )}
+                          <p className="v2-activity-prompt">
+                            {msg.turnMeta.interactiveActivity.prompt}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+
+            {isSending && (
+              <div className="v2-msg-row ai">
+                <div className="v2-msg-avatar">
+                  <SparklesIcon size={15} />
+                </div>
+                <div className="v2-msg-bubble ai">
+                  <span className="v2-typing-text">생각을 정리하고 있어요...</span>
+                </div>
+              </div>
+            )}
+
+            {/* 학습 목표 도달 완료 카드 */}
+            {session.status === '평가 통과' && (
+              <div className="v2-complete-banner">
+                <div className="v2-complete-head">
+                  <CheckCircleIcon size={20} />
+                  <strong>이해도 재평가 통과 · 학습 목표 도달</strong>
+                </div>
+                {lastMeta?.evaluationResult && (
+                  <div className="v2-complete-summary">
+                    <p>
+                      <strong>잘 이해한 점:</strong>{' '}
+                      {lastMeta.evaluationResult.wellUnderstood}
+                    </p>
+                    <p>
+                      <strong>다음 확인 기준:</strong>{' '}
+                      {lastMeta.evaluationResult.toSupplement}
+                    </p>
+                  </div>
+                )}
+                <div className="v2-complete-actions">
+                  <button
+                    type="button"
+                    className="v2-btn-primary"
+                    onClick={() => onNavigateTab('learning')}
+                  >
+                    학습 기록에서 확인하기 →
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div ref={chatEndRef} />
+          </div>
+
+          {/* 세로형 선택 답변 버튼 (최신 질문과 동기화) */}
+          {!isInitializing && !isSending && stackedChoices.length > 0 && (
+            <div className="v2-stacked-choices">
+              {stackedChoices.map((choice) => (
+                <button
+                  key={choice}
+                  type="button"
+                  className="v2-choice-card-btn"
+                  onClick={() => handleSend(choice)}
+                >
+                  {choice}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* 하단 자유 입력창 */}
+          <form
+            className="v2-chat-input-bar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSend(inputValue);
+            }}
+          >
+            <input
+              type="text"
+              className="v2-chat-input"
+              placeholder={
+                session.status === '평가 통과'
+                  ? '추가로 궁금한 점을 질문할 수 있어요.'
+                  : '직접 답변을 입력해도 좋아요.'
+              }
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+              disabled={isSending || isInitializing}
+            />
+            <button
+              type="submit"
+              className="v2-chat-send-btn"
+              disabled={!inputValue.trim() || isSending || isInitializing}
+              aria-label="답변 전송"
+            >
+              <SendIcon size={17} />
+            </button>
+          </form>
+        </div>
+
+        {/* 우측 접이식 참고 패널 (관련 선지 & 검증된 해설) */}
+        {showRefPanel && (
+          <aside className="v2-ref-panel" aria-label="관련 선지 및 해설">
+            <div className="v2-ref-panel-head">
+              <h2>체크한 선지 및 해설</h2>
+              <button
+                type="button"
+                className="v2-modal-close"
+                onClick={() => setShowRefPanel(false)}
+                aria-label="패널 닫기"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="v2-ref-list">
+              {relatedOptions.map((opt) => (
+                <div key={opt.optionId} className="v2-ref-item">
+                  <div className="v2-ref-meta">
+                    <span>
+                      {opt.questionNumber}번 {CIRCLE_NUMS[opt.optionNumber - 1]}
+                    </span>
+                    <span
+                      className={`v2-ox-badge ${
+                        opt.correctJudgment ? 'is-o' : 'is-x'
+                      }`}
+                    >
+                      {opt.correctJudgment ? 'O' : 'X'}
+                    </span>
+                  </div>
+                  <p className="v2-ref-text">{opt.optionText}</p>
+                  <p className="v2-ref-exp">{opt.explanation}</p>
+                  {(opt.questionWrongRate !== undefined ||
+                    opt.optionChoiceRate !== undefined) && (
+                    <div className="v2-ref-stats">
+                      {opt.questionWrongRate !== undefined && (
+                        <span>문항 오답률 {opt.questionWrongRate}%</span>
+                      )}
+                      {opt.optionChoiceRate !== undefined && (
+                        <span>선지 선택률 {opt.optionChoiceRate}%</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </aside>
+        )}
+      </div>
     </div>
   );
 }
-

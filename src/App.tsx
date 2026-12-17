@@ -30,6 +30,7 @@ import {
 import {
   clusterOptionsIntoConcepts,
   createInitialTutorSession,
+  initTutorSessionAsync,
 } from './services/tutorEngine';
 import { V2Sidebar } from './components/V2Sidebar';
 import { HomeDashboard } from './components/HomeDashboard';
@@ -71,6 +72,7 @@ export function App() {
   );
 
   const [activeSessionKey, setActiveSessionKey] = useState<string | null>(null);
+  const [isTutorInitializing, setIsTutorInitializing] = useState(false);
 
   // 전체 회차에 걸쳐 선택된 선지들을 공통 개념별로 자동 그룹화
   const allClusters = useMemo(
@@ -202,33 +204,73 @@ export function App() {
   };
 
   // 특정 개념 클러스터로 AI 복습 세션 시작 또는 이어하기
-  const handleStartTutorForCluster = (cluster: ConceptCluster) => {
+  const handleStartTutorForCluster = async (cluster: ConceptCluster) => {
     const firstOptId = cluster.relatedOptionIds[0];
     const targetExamId =
       examOptions.find((o) => o.optionId === firstOptId)?.examId ??
       currentExam.examId;
     const key = `${targetExamId}__${cluster.conceptName}`;
 
-    let targetSession = sessionsMap[key];
-    if (!targetSession) {
-      targetSession = createInitialTutorSession(targetExamId, cluster);
+    const existingSession = sessionsMap[key];
+    if (existingSession) {
+      setActiveSessionKey(key);
+      setActiveTab('tutor');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (analyzeMode === 'mock') {
+      const targetSession = createInitialTutorSession(targetExamId, cluster);
       const nextSessions = saveTutorSession(targetSession);
       setSessionsMap(nextSessions);
 
-      // Mastery Map에 '학습 중'으로 기록
-      const nextMastery = updateConceptBloomMastery({
-        conceptName: cluster.conceptName,
-        level: targetSession.currentBloomLevel,
-        status: '학습 중',
-        initialDiagnosis: cluster.diagnosisSummary,
-        latestResultSummary: 'AI 복습 시작',
-      });
-      setMasteryMap(nextMastery);
+      if (targetSession.currentBloomLevel !== 'unknown') {
+        const nextMastery = updateConceptBloomMastery({
+          conceptName: cluster.conceptName,
+          level: targetSession.currentBloomLevel,
+          status: '학습 중',
+          initialDiagnosis: cluster.diagnosisSummary,
+          latestResultSummary: 'AI 복습 시작',
+        });
+        setMasteryMap(nextMastery);
+      }
+
+      setActiveSessionKey(key);
+      setActiveTab('tutor');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
     }
 
+    // GPT API 모드: 첫 질문도 실제 /api/analyze를 호출해 생성
+    const placeholder = createInitialTutorSession(targetExamId, cluster);
+    setSessionsMap((prev) => ({ ...prev, [key]: placeholder }));
     setActiveSessionKey(key);
     setActiveTab('tutor');
+    setIsTutorInitializing(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    try {
+      const apiSession = await initTutorSessionAsync(
+        targetExamId,
+        cluster,
+        'api'
+      );
+      const nextSessions = saveTutorSession(apiSession);
+      setSessionsMap(nextSessions);
+
+      if (apiSession.currentBloomLevel !== 'unknown') {
+        const nextMastery = updateConceptBloomMastery({
+          conceptName: cluster.conceptName,
+          level: apiSession.currentBloomLevel,
+          status: '학습 중',
+          initialDiagnosis: cluster.diagnosisSummary,
+          latestResultSummary: 'AI 복습 시작',
+        });
+        setMasteryMap(nextMastery);
+      }
+    } finally {
+      setIsTutorInitializing(false);
+    }
   };
 
   // 기존 세션 이어하기
@@ -276,6 +318,7 @@ export function App() {
         }}
         analyzeMode={analyzeMode}
         onChangeAnalyzeMode={handleChangeAnalyzeMode}
+        onLoadDemoSelections={handleLoadDemoSelections}
         pendingCount={pendingCount}
       />
 
@@ -287,7 +330,6 @@ export function App() {
             sessionsMap={sessionsMap}
             onStartTutorForCluster={handleStartTutorForCluster}
             onNavigateTab={setActiveTab}
-            onLoadDemoSelections={handleLoadDemoSelections}
           />
         )}
 
@@ -305,7 +347,6 @@ export function App() {
             onToggleOption={handleToggleOption}
             onChangeReason={handleChangeReason}
             onClearExamSelections={handleClearExamSelections}
-            onLoadDemoSelections={handleLoadDemoSelections}
             onStartTutorForCluster={handleStartTutorForCluster}
           />
         )}
@@ -315,6 +356,7 @@ export function App() {
             session={activeSession}
             clusters={allClusters}
             analyzeMode={analyzeMode}
+            isInitializing={isTutorInitializing}
             onSelectClusterToStart={handleStartTutorForCluster}
             onUpdateSession={handleUpdateSession}
             onNavigateTab={setActiveTab}

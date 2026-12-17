@@ -1,7 +1,8 @@
 /**
  * @file src/components/HomeDashboard.tsx
- * @description [5-1. 홈 (Dashboard)]
- * 디자인 레퍼런스(깔끔한 블루 추천 카드 + 2단 요약 지표 + 우선 복습 개념 TOP 3)를 반영한 홈 화면입니다.
+ * @description 선지로그 2.0 홈(Dashboard) 화면
+ * Mockup 1 기준: 생활과 윤리 · 나의 학습 대시보드 / 헷갈림을 이해로. / 오늘의 추천 복습 히어로 카드 /
+ * 3열 상태 카드(복습 대기 · 학습 중 · 복습 완료) / 선지로그 학습 방법 3단계 가이드
  */
 
 import type {
@@ -10,7 +11,13 @@ import type {
   MainNavTab,
   TutorSessionState,
 } from '../types/omr';
-import { ArrowRightIcon, CheckCircleIcon, EditIcon } from './Icons';
+import {
+  BookOpenIcon,
+  CheckCircleIcon,
+  EditIcon,
+  FileTextIcon,
+  MessageSquareIcon,
+} from './Icons';
 
 interface HomeDashboardProps {
   clusters: ConceptCluster[];
@@ -18,7 +25,6 @@ interface HomeDashboardProps {
   sessionsMap: Record<string, TutorSessionState>;
   onStartTutorForCluster: (cluster: ConceptCluster) => void;
   onNavigateTab: (tab: MainNavTab) => void;
-  onLoadDemoSelections: () => void;
 }
 
 export function HomeDashboard({
@@ -27,190 +33,240 @@ export function HomeDashboard({
   sessionsMap,
   onStartTutorForCluster,
   onNavigateTab,
-  onLoadDemoSelections,
 }: HomeDashboardProps) {
-  const masteryList = Object.values(masteryMap);
-  const completedCount = masteryList.filter(
-    (m) =>
-      m.remember === '평가 통과' ||
-      m.understand === '평가 통과' ||
-      m.apply === '평가 통과'
-  ).length;
+  const sessionValues = Object.values(sessionsMap);
 
-  const pendingClusters = clusters.filter((c) => {
-    const sess = Object.values(sessionsMap).find(
-      (s) => s.conceptName === c.conceptName
+  const isConceptCompleted = (conceptName: string) => {
+    const mastery = masteryMap[conceptName];
+    if (
+      mastery &&
+      (mastery.remember === '평가 통과' ||
+        mastery.understand === '평가 통과' ||
+        mastery.apply === '평가 통과')
+    ) {
+      return true;
+    }
+    return sessionValues.some(
+      (s) => s.conceptName === conceptName && s.status === '평가 통과'
     );
-    return sess?.status !== '평가 통과';
-  });
+  };
 
-  const topCluster = pendingClusters[0] ?? clusters[0];
-  const top3Clusters = clusters.slice(0, 3);
-  const recentSessions = Object.values(sessionsMap)
-    .sort(
-      (a, b) =>
-        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-    )
-    .slice(0, 3);
+  const isConceptInProgress = (conceptName: string) => {
+    if (isConceptCompleted(conceptName)) return false;
+    return sessionValues.some(
+      (s) => s.conceptName === conceptName && s.status === '학습 중'
+    );
+  };
+
+  const completedCount = clusters.filter((c) =>
+    isConceptCompleted(c.conceptName)
+  ).length;
+  const inProgressCount = clusters.filter((c) =>
+    isConceptInProgress(c.conceptName)
+  ).length;
+  const waitingCount = Math.max(
+    0,
+    clusters.length - completedCount - inProgressCount
+  );
+
+  // 오늘의 추천 복습 개념 (완료되지 않은 최우선 순위 개념 우선)
+  const recommendedCluster =
+    clusters.find((c) => !isConceptCompleted(c.conceptName)) ?? clusters[0];
+
+  const hasRecommendation = Boolean(recommendedCluster);
 
   return (
-    <div className="v2-page-wrap">
-      <header className="v2-dash-header">
-        <div>
-          <p className="v2-eyebrow">
-            나의 학습 대시보드 · 오늘도 한 개념씩, 확실하게.
-          </p>
-          <h1 className="v2-dash-title">오늘은 무엇을 복습할까요?</h1>
-        </div>
-        <button
-          type="button"
-          className="v2-btn-outline"
-          onClick={() => onNavigateTab('log')}
-        >
-          <EditIcon size={15} />
-          <span>새로운 오답 등록</span>
-        </button>
+    <div className="v2-page-container">
+      {/* 상단 인사말 */}
+      <header className="v2-page-header">
+        <p className="v2-eyebrow">생활과 윤리 · 나의 학습 대시보드</p>
+        <h1 className="v2-page-title">헷갈림을 이해로.</h1>
+        <p className="v2-page-subtitle">
+          헷갈린 선지를 모아 나에게 필요한 개념만 복습해요.
+        </p>
       </header>
 
-      {/* 오늘의 추천 학습 블루 히어로 카드 (#4263EB) */}
-      {topCluster ? (
-        <section className="v2-hero-recommend-card">
-          <div className="v2-hero-label">오늘의 추천 학습</div>
-          <h2 className="v2-hero-concept-title">{topCluster.conceptName}</h2>
-          <p className="v2-hero-sub">
-            {topCluster.recommendationReason} (연결된 헷갈린 선지{' '}
-            {topCluster.selectedCount}개)
-          </p>
-          <div className="v2-hero-actions">
-            <button
-              type="button"
-              className="v2-btn-white-primary"
-              onClick={() => onStartTutorForCluster(topCluster)}
-            >
-              <span>복습 시작</span>
-              <ArrowRightIcon size={16} />
-            </button>
-          </div>
-        </section>
-      ) : (
-        <section className="v2-hero-recommend-card">
-          <div className="v2-hero-label">시작하기</div>
-          <h2 className="v2-hero-concept-title">
-            헷갈린 모의고사 선지를 등록해 보세요
-          </h2>
-          <p className="v2-hero-sub">
-            문항에서 헷갈렸던 선지를 체크하면 AI가 공통 개념을 묶고 맞춤형 복습을 시작합니다.
-          </p>
-          <div className="v2-hero-actions">
-            <button
-              type="button"
-              className="v2-btn-white-primary"
-              onClick={() => onNavigateTab('log')}
-            >
-              <span>새로운 오답 등록</span>
-              <ArrowRightIcon size={16} />
-            </button>
-            <button
-              type="button"
-              className="v2-btn-white-ghost"
-              onClick={onLoadDemoSelections}
-            >
-              시연용 예시 오답 불러오기
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* 2단 요약 통계 카드 */}
-      <section className="v2-stats-two-col">
-        <div className="v2-stat-card">
-          <span className="v2-stat-label">복습 대기</span>
-          <strong className="v2-stat-number">{pendingClusters.length}개</strong>
-        </div>
-        <div className="v2-stat-card">
-          <span className="v2-stat-label">학습 목표 도달</span>
-          <strong className="v2-stat-number">{completedCount}개</strong>
-        </div>
-      </section>
-
-      {/* 우선 복습 개념 TOP 3 */}
-      <section className="v2-list-section">
-        <div className="v2-section-title-row">
-          <h3 className="v2-section-heading">우선 복습 개념</h3>
-          {clusters.length > 0 && (
-            <button
-              type="button"
-              className="v2-link-btn"
-              onClick={() => onNavigateTab('log')}
-            >
-              오답 목록 수정
-            </button>
+      {/* 오늘의 추천 복습 히어로 카드 */}
+      <section
+        className="v2-hero-card v2-hero-card--split"
+        aria-label="오늘의 추천 복습"
+      >
+        <div className="v2-hero-left">
+          <div className="v2-hero-label">오늘의 추천 복습</div>
+          {hasRecommendation && recommendedCluster ? (
+            <>
+              <h2 className="v2-hero-title">{recommendedCluster.conceptName}</h2>
+              <p className="v2-hero-desc">
+                관련 선지 {recommendedCluster.selectedCount}개에서 헷갈림이 발견됐어요.
+              </p>
+              <div className="v2-hero-actions">
+                <button
+                  type="button"
+                  className="v2-btn-white"
+                  onClick={() => onStartTutorForCluster(recommendedCluster)}
+                >
+                  AI 복습 시작하기 →
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h2 className="v2-hero-title">헷갈린 선지를 먼저 등록해 보세요</h2>
+              <p className="v2-hero-desc">
+                모의고사에서 헷갈렸던 선지를 체크하면 AI가 복습 개념을 정리해 드려요.
+              </p>
+              <div className="v2-hero-actions">
+                <button
+                  type="button"
+                  className="v2-btn-white"
+                  onClick={() => onNavigateTab('log')}
+                >
+                  오답 등록 시작하기 →
+                </button>
+              </div>
+            </>
           )}
         </div>
 
-        {top3Clusters.length === 0 ? (
-          <div className="v2-empty-row">
-            등록된 오답이 없습니다. '새로운 오답 등록'에서 선지를 체크해 주세요.
-          </div>
-        ) : (
-          <div className="v2-priority-list">
-            {top3Clusters.map((c) => (
-              <button
-                key={c.conceptName}
-                type="button"
-                className="v2-priority-row-btn"
-                onClick={() => onStartTutorForCluster(c)}
-              >
-                <span className="v2-priority-row-name">{c.conceptName}</span>
-                <span className="v2-priority-row-meta">
-                  {c.selectedCount}개 선지 ›
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="v2-hero-chart" aria-hidden="true">
+          <svg
+            width="116"
+            height="92"
+            viewBox="0 0 116 92"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <rect
+              x="8"
+              y="50"
+              width="24"
+              height="36"
+              rx="6"
+              fill="rgba(255,255,255,0.45)"
+            />
+            <rect
+              x="44"
+              y="32"
+              width="24"
+              height="54"
+              rx="6"
+              fill="rgba(255,255,255,0.68)"
+            />
+            <rect
+              x="80"
+              y="16"
+              width="24"
+              height="70"
+              rx="6"
+              fill="#FFFFFF"
+            />
+            <path
+              d="M16 38 L54 18 L98 4"
+              stroke="#FFFFFF"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M90 3 L99 4 L96 13"
+              stroke="#FFFFFF"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
       </section>
 
-      {/* 최근 학습 기록 */}
-      {recentSessions.length > 0 && (
-        <section className="v2-list-section">
-          <div className="v2-section-title-row">
-            <h3 className="v2-section-heading">최근 학습 기록</h3>
-            <button
-              type="button"
-              className="v2-link-btn"
-              onClick={() => onNavigateTab('learning')}
+      {/* 3열 핵심 학습 상태 카드 */}
+      <section className="v2-stat-row-3" aria-label="복습 진행 현황">
+        <div className="v2-stat-card-icon">
+          <div className="v2-stat-icon-box">
+            <BookOpenIcon size={18} />
+          </div>
+          <div className="v2-stat-value">{waitingCount}개</div>
+          <div className="v2-stat-label">복습 대기</div>
+        </div>
+
+        <div className="v2-stat-card-icon">
+          <div className="v2-stat-icon-box">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             >
-              전체 학습 기록 보기 ›
-            </button>
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
           </div>
-          <div className="v2-recent-cards">
-            {recentSessions.map((sess) => (
-              <div key={sess.sessionId} className="v2-recent-item">
-                <div className="v2-recent-left">
-                  <span
-                    className={`v2-status-tag ${
-                      sess.status === '평가 통과'
-                        ? 'tag-success'
-                        : 'tag-progress'
-                    }`}
-                  >
-                    {sess.status === '평가 통과' && (
-                      <CheckCircleIcon size={13} />
-                    )}
-                    <span>{sess.status}</span>
-                  </span>
-                  <strong>{sess.conceptName}</strong>
-                </div>
-                <span className="v2-recent-date">
-                  {new Date(sess.updatedAt).toLocaleDateString('ko-KR')}
-                </span>
-              </div>
-            ))}
+          <div className="v2-stat-value">{inProgressCount}개</div>
+          <div className="v2-stat-label">학습 중</div>
+        </div>
+
+        <div className="v2-stat-card-icon">
+          <div className="v2-stat-icon-box">
+            <CheckCircleIcon size={18} />
           </div>
-        </section>
-      )}
+          <div className="v2-stat-value">{completedCount}개</div>
+          <div className="v2-stat-label">복습 완료</div>
+        </div>
+      </section>
+
+      {/* 선지로그 학습 방법 3단계 가이드 */}
+      <section className="v2-card v2-guide-card" aria-label="선지로그 학습 방법">
+        <h2 className="v2-section-title">선지로그 학습 방법</h2>
+        <div className="v2-guide-steps">
+          <button
+            type="button"
+            className="v2-guide-step"
+            onClick={() => onNavigateTab('log')}
+          >
+            <div className="v2-guide-icon-box">
+              <EditIcon size={20} />
+            </div>
+            <span className="v2-guide-step-title">선지 선택</span>
+          </button>
+
+          <span className="v2-guide-arrow" aria-hidden="true">
+            ›
+          </span>
+
+          <button
+            type="button"
+            className="v2-guide-step"
+            onClick={() =>
+              recommendedCluster
+                ? onStartTutorForCluster(recommendedCluster)
+                : onNavigateTab('tutor')
+            }
+          >
+            <div className="v2-guide-icon-box">
+              <MessageSquareIcon size={20} />
+            </div>
+            <span className="v2-guide-step-title">AI 맞춤 복습</span>
+          </button>
+
+          <span className="v2-guide-arrow" aria-hidden="true">
+            ›
+          </span>
+
+          <button
+            type="button"
+            className="v2-guide-step"
+            onClick={() => onNavigateTab('learning')}
+          >
+            <div className="v2-guide-icon-box">
+              <FileTextIcon size={20} />
+            </div>
+            <span className="v2-guide-step-title">이해도 확인</span>
+          </button>
+        </div>
+      </section>
     </div>
   );
 }
-
