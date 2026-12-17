@@ -180,9 +180,18 @@ export function updateConceptBloomMastery(params: {
   };
 
   // 실제 진단 이전('unknown')에는 하위 인지 단계 상태를 임의로 확정하지 않음
+  // 이해/적용 단계 통과 시 선행 인지 단계(기억 / 기억+이해)도 함께 통과 처리
+  const cascadePass: Partial<ConceptBloomProgress> =
+    status === '평가 통과' && level === 'understand'
+      ? { remember: '평가 통과' }
+      : status === '평가 통과' && level === 'apply'
+        ? { remember: '평가 통과', understand: '평가 통과' }
+        : {};
+
   const updated: ConceptBloomProgress = {
     ...existing,
     ...(level !== 'unknown' ? { [level]: status } : {}),
+    ...cascadePass,
     initialDiagnosis: initialDiagnosis || existing.initialDiagnosis,
     latestResultSummary,
     updatedAt: new Date().toISOString(),
