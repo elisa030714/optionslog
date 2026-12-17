@@ -1,126 +1,265 @@
 /**
  * @file src/types/omr.ts
- * @description 선지로그(SeonjiLog) — OMR 기반 모의고사 오답 분석 및 맞춤 복습 MVP의 TypeScript 타입 정의입니다.
- *
- * [핵심 데이터 구조 - Section 6 & 7]
- * 1. OmrOptionData: 기출/데모 모의고사의 개별 선지 JSON 스키마
- * 2. StudentOptionSelection: 학생이 체크한 선지 및 헷갈린 이유(드롭다운 + 직접 입력 보존)
- * 3. ConceptAnalysisCard: AI가 공통 개념별로 압축한 복습 리포트 항목
+ * @description 선지로그(SeonjiLog) 2.0 — Bloom's Taxonomy 기반 AI 맞춤형 오답 복습 서비스 타입 정의
  */
 
-/** 드롭다운에서 선택 가능한 7가지 헷갈린 이유 코드 */
+/** Bloom 개정 인지적 영역 (하위 3단계 집중 + 미분류 진단) */
+export type BloomLevel = 'remember' | 'understand' | 'apply' | 'unknown';
+
+/** Bloom Mastery Map 4가지 상태 */
+export type MasteryStatus = '미평가' | '학습 필요' | '학습 중' | '평가 통과';
+
+/** Adaptive Scaffolding 지원 강도 (Fading 원리) */
+export type ScaffoldingIntensity = 'high' | 'medium' | 'low';
+
+/**
+ * 헷갈린 이유 코드 (Bloom 3단계 + 진단용 1개 + 기존 호환용)
+ */
 export type DifficultyReasonCode =
   | ''
-  | 'forgot_recall'       // 1. 배운 내용이 기억나지 않았어요.
-  | 'unknown_meaning'     // 2. 개념의 뜻을 잘 모르겠어요.
-  | 'confused_similar'    // 3. 비슷한 개념이 헷갈렸어요.
-  | 'hard_to_apply'       // 4. 개념을 선지에 적용하기 어려웠어요.
-  | 'unsure_evidence'     // 5. 맞고 틀린 근거가 불확실했어요.
-  | 'missed_condition'    // 6. 중요한 조건이나 표현을 놓쳤어요.
-  | 'custom';             // 7. 직접 입력하기
+  | 'remember_concept'    // Level 1 (기억): 개념의 뜻을 잘 모르겠어요.
+  | 'understand_similar'  // Level 2 (이해): 비슷한 개념이나 주장이 헷갈려요.
+  | 'apply_problem'       // Level 3 (적용): 개념을 문제에 적용하기 어려워요.
+  | 'unknown_reason'      // 진단용: 어디서 헷갈렸는지 잘 모르겠어요.
+  // 기존 v1 호환 코드
+  | 'forgot_recall'
+  | 'unknown_meaning'
+  | 'confused_similar'
+  | 'hard_to_apply'
+  | 'unsure_evidence'
+  | 'missed_condition'
+  | 'custom';
 
 export interface DifficultyReasonMeta {
-  code: Exclude<DifficultyReasonCode, ''>;
+  code: 'remember_concept' | 'understand_similar' | 'apply_problem' | 'unknown_reason';
+  bloomLevel: BloomLevel;
+  badgeLabel: string;
   label: string;
-  example: string; // 선택 메뉴 안에서만 보여주는 짧은 보조 문장
+  example: string;
 }
 
-export const DIFFICULTY_REASON_OPTIONS: DifficultyReasonMeta[] = [
+export const BLOOM_REASON_OPTIONS: DifficultyReasonMeta[] = [
   {
-    code: 'forgot_recall',
-    label: '배운 내용이 기억나지 않았어요.',
-    example: '예: 분명 공부했는데 시험에서는 생각이 안 났어요.',
-  },
-  {
-    code: 'unknown_meaning',
+    code: 'remember_concept',
+    bloomLevel: 'remember',
+    badgeLabel: '기억 (Remember)',
     label: '개념의 뜻을 잘 모르겠어요.',
-    example: '예: 용어는 익숙한데 무슨 의미인지 설명하기 어려워요.',
+    example: '용어는 익숙한데 사상가의 핵심 주장이 잘 떠오르지 않아요.',
   },
   {
-    code: 'confused_similar',
-    label: '비슷한 개념이 헷갈렸어요.',
-    example: '예: 두 사상가의 주장이 자꾸 섞여요.',
+    code: 'understand_similar',
+    bloomLevel: 'understand',
+    badgeLabel: '이해 (Understand)',
+    label: '비슷한 개념이나 주장이 헷갈려요.',
+    example: '개념은 어느 정도 아는데 두 사상가의 입장이 자꾸 섞여요.',
   },
   {
-    code: 'hard_to_apply',
-    label: '개념을 선지에 적용하기 어려웠어요.',
-    example: '예: 개념은 아는데 이 문장이 맞는지 판단이 안 돼요.',
+    code: 'apply_problem',
+    bloomLevel: 'apply',
+    badgeLabel: '적용 (Apply)',
+    label: '개념을 문제에 적용하기 어려웠어요.',
+    example: '개념은 이해했는데 실제 선지나 새로운 사례 판단이 어려워요.',
   },
   {
-    code: 'unsure_evidence',
-    label: '맞고 틀린 근거가 불확실했어요.',
-    example: '예: 답은 짐작했지만 왜 그런지 설명하기 어려워요.',
-  },
-  {
-    code: 'missed_condition',
-    label: '중요한 조건이나 표현을 놓쳤어요.',
-    example: '예: 다시 보니 판단을 바꾸는 표현을 못 봤어요.',
-  },
-  {
-    code: 'custom',
-    label: '직접 입력하기',
-    example: '내가 겪은 어려움을 자유롭게 적어요.',
+    code: 'unknown_reason',
+    bloomLevel: 'unknown',
+    badgeLabel: '수준 진단',
+    label: '어디서 헷갈렸는지 잘 모르겠어요.',
+    example: 'AI와 짧은 대화를 나누며 어디에서 막혔는지 먼저 진단해 봐요.',
   },
 ];
 
-/**
- * 모의고사 회차 메타 정보
- */
+/** 기존 v1 코드 → BloomLevel 안전 변환 헬퍼 */
+export function mapReasonToBloomLevel(code: DifficultyReasonCode): BloomLevel {
+  switch (code) {
+    case 'remember_concept':
+    case 'forgot_recall':
+    case 'unknown_meaning':
+      return 'remember';
+    case 'understand_similar':
+    case 'confused_similar':
+    case 'unsure_evidence':
+      return 'understand';
+    case 'apply_problem':
+    case 'hard_to_apply':
+    case 'missed_condition':
+      return 'apply';
+    default:
+      return 'unknown';
+  }
+}
+
+/** 모의고사 회차 메타 정보 */
 export interface ExamRoundInfo {
-  examId: string;               // 예: "demo_2025_09_life_ethics"
-  academicYear: number;         // 학년도 (예: 2025)
+  examId: string;
+  academicYear: number;
   examType: '6월 모의평가' | '9월 모의평가' | '수능';
-  subject: string;              // 과목명 (예: "생활과 윤리")
-  title: string;                // 화면 표시용 제목
-  questionCount: number;        // 문항 수
-  isDemo: boolean;              // 데모 데이터 여부
+  subject: string;
+  title: string;
+  questionCount: number;
+  isDemo: boolean;
 }
 
-/**
- * [Section 6] 기출/데모 선지 데이터 JSON 구조
- */
+/** 기출/데모 선지 데이터 JSON 구조 */
 export interface OmrOptionData {
-  optionId: string;             // 고유 식별자 (예: "demo_2025_09_q01_opt1")
-  examId: string;               // 모의고사 ID
-  academicYear: number;         // 학년도
+  optionId: string;
+  examId: string;
+  academicYear: number;
   examType: '6월 모의평가' | '9월 모의평가' | '수능';
-  subject: string;              // 과목명 ("생활과 윤리")
-  questionNumber: number;       // 문항 번호 (1, 2, 3...)
-  questionTopic: string;        // 문항 주제 요약 (예: "롤스와 노직의 분배적 정의")
-  optionNumber: number;         // 선지 번호 (1 ~ 5)
-  optionText: string;           // 선지 원문
-  correctJudgment: boolean;     // 선지 정오 (true: 옳은 선지 O, false: 틀린 선지 X)
-  conceptTags: string[];        // 검수된 핵심 개념 태그 목록 (예: ["롤스의 정의론", "차등의 원칙"])
-  explanation: string;          // 검증된 해설
-  source: string;               // 출처 표기
-  isDemo: boolean;              // 데모 여부
-  thinkers?: string[];          // 관련 사상가/핵심어 목록 (실제 기출 해설 JSON)
-  questionWrongRate?: number;   // 문항 전체 오답률 (%)
-  wrongRateRank?: number;       // 오답률 순위 (TOP 15)
-  optionChoiceRate?: number;    // 해당 선지 선택률 (%)
-  topTrapChoice?: number;       // 최다 선택 오답 선지 번호
-  questionScore?: number;       // 문항 배점 (2점 / 3점)
-  correctAnswerNumber?: number; // 해당 문항의 정답 선지 번호 (1~5)
+  subject: string;
+  questionNumber: number;
+  questionTopic: string;
+  optionNumber: number;
+  optionText: string;
+  correctJudgment: boolean;
+  conceptTags: string[];
+  explanation: string;
+  source: string;
+  isDemo: boolean;
+  thinkers?: string[];
+  questionWrongRate?: number;
+  wrongRateRank?: number;
+  optionChoiceRate?: number;
+  topTrapChoice?: number;
+  questionScore?: number;
+  correctAnswerNumber?: number;
 }
 
-/**
- * [Section 6] 학생 입력 데이터 구조
- * - customReason은 드롭다운(difficultyReason)을 다른 항목으로 변경하더라도 보존됩니다.
- */
+/** 학생 입력 데이터 구조 */
 export interface StudentOptionInput {
-  optionId: string;             // 고유 선지 ID
-  examId: string;               // 모의고사 ID
-  questionNumber: number;       // 문항 번호
-  optionNumber: number;         // 선지 번호 (1~5)
-  selected: boolean;            // OMR 체크 여부
-  difficultyReason: DifficultyReasonCode; // 선택한 드롭다운 이유
-  customReason: string;         // '직접 입력하기'에서 작성한 텍스트 (최대 200자, 드롭다운 변경 시에도 보존)
+  optionId: string;
+  examId: string;
+  questionNumber: number;
+  optionNumber: number;
+  selected: boolean;
+  difficultyReason: DifficultyReasonCode;
+  customReason: string;
+}
+
+/** 공통 개념별 그룹화된 복습 주제 */
+export interface ConceptCluster {
+  conceptName: string;
+  relatedOptionIds: string[];
+  selectedCount: number;
+  distinctQuestionCount: number;
+  repeatPatternLabel: '여러 문항에서 반복' | '한 문항 집중 점검' | '단일 선지 점검';
+  initialBloomLevel: BloomLevel;
+  diagnosisSummary: string;     // 오답률·선택률·선택 이유 기반 초기 진단
+  recommendationReason: string; // 왜 먼저 복습해야 하는지 간결한 안내
+  priorityScore: number;
+}
+
+/** 대화 내 인터랙티브 활동(퀴즈 / Self-teaching / 유사 문항) */
+export interface InteractiveActivity {
+  type: 'ox_quiz' | 'term_select' | 'self_teaching' | 'transfer_option';
+  prompt: string;
+  choices?: string[];           // ox_quiz 또는 term_select 선택지
+  correctAnswer?: string;       // 정답 (검증용)
+  sourceLabel?: string;         // 검증된 기출 출처 또는 '[AI 연습 문항]' 명시
+  relatedOptionId?: string;
+}
+
+/** AI 튜터의 구조화된 턴 응답 (Section 7) */
+export interface TutorTurnResponse {
+  bloomLevel: Exclude<BloomLevel, 'unknown'>;
+  diagnosisReason: string;
+  supportType:
+    | 'diagnosis'
+    | 'example'
+    | 'comparison'
+    | 'hint'
+    | 'quiz'
+    | 'self_teaching'
+    | 'feedback';
+  scaffoldingIntensity: ScaffoldingIntensity;
+  message: string;
+  quickReplies: string[];
+  interactiveActivity?: InteractiveActivity;
+  nextAction:
+    | 'continue_scaffolding'
+    | 'start_evaluation'
+    | 'retry_evaluation'
+    | 'complete';
+  evaluationResult?: {
+    passed: boolean;
+    wellUnderstood: string;
+    toSupplement: string;
+  };
+  isCompleted: boolean;
+  isMock: boolean;
+}
+
+/** 대화 메시지 1개 */
+export interface TutorMessage {
+  id: string;
+  sender: 'ai' | 'student';
+  text: string;
+  timestamp: string;
+  turnMeta?: Omit<TutorTurnResponse, 'message'>;
+}
+
+/** 개념별 AI 튜터 세션 상태 (중도 종료 후 이어하기 지원) */
+export interface TutorSessionState {
+  sessionId: string;
+  examId: string;
+  conceptName: string;
+  relatedOptionIds: string[];
+  initialBloomLevel: BloomLevel;
+  currentBloomLevel: Exclude<BloomLevel, 'unknown'>;
+  scaffoldingIntensity: ScaffoldingIntensity;
+  messages: TutorMessage[];
+  status: MasteryStatus; // '학습 중' | '학습 필요' | '평가 통과'
+  initialDiagnosisNote: string;
+  finalEvaluationNote?: string;
+  updatedAt: string;
 }
 
 /**
- * 구별해야 할 두 개념(또는 두 원칙)의 핵심 비교 정보
- * - 실제 선지 및 검증된 해설에 근거가 있을 때만 생성됩니다.
+ * Bloom Mastery Map 항목 (개념 × 기억·이해·적용)
+ * 상위 단계 통과 시 하위 단계 자동 통과 처리 금지!
  */
+export interface ConceptBloomProgress {
+  conceptName: string;
+  remember: MasteryStatus;
+  understand: MasteryStatus;
+  apply: MasteryStatus;
+  initialDiagnosis: string;
+  latestResultSummary: string;
+  recommendedNextGoal: string;
+  updatedAt: string;
+}
+
+/** 4개 사이드바 메뉴 탭 */
+export type MainNavTab = 'home' | 'log' | 'tutor' | 'learning';
+
+/** v1 호환 타입 (기존 localStorage 로그 마이그레이션용) */
+export interface ConceptReviewLog {
+  logId: string;
+  examId: string;
+  subject: string;
+  conceptId: string;
+  relatedOptionIds: string[];
+  reportedReasons: string[];
+  customReasons: string[];
+  initialExplanation: string;
+  aiFeedback: {
+    wellUnderstood: string;
+    toSupplement: string;
+    nextCriterion: string;
+    isMock: boolean;
+  };
+  finalSummary: string;
+  savedAt: string;
+  completed: boolean;
+}
+
+/** v1 하위 호환용 타입 및 상수 (기존 v1 컴포넌트 타입 검사 유지용) */
+export const DIFFICULTY_REASON_OPTIONS = BLOOM_REASON_OPTIONS.map((item) => ({
+  code: item.code as Exclude<DifficultyReasonCode, ''>,
+  label: item.label,
+  example: item.example,
+}));
+
 export interface ConceptComparisonPair {
   conceptAName: string;
   conceptASummary: string;
@@ -129,52 +268,16 @@ export interface ConceptComparisonPair {
   decisiveCriterion: string;
 }
 
-/**
- * [Section 7] AI 출력 JSON 구조 (개념별 분석 카드 1개)
- */
-export interface ConceptAnalysisCard {
-  conceptName: string;          // 1. 복습할 개념명
-  relatedOptionIds: string[];   // 연결된 선택 선지 ID 목록
-  selectedCount: number;        // 관련 선지 개수
-  distinctQuestionCount: number; // 서로 다른 문항 수
-  repeatPatternLabel: '여러 문항에서 반복' | '한 문항 집중 점검' | '단일 선지 점검';
-  reportedDifficulties: string[]; // 학생이 자기보고한 주요 어려움 요약 목록
-  commonConfusionPoint: string; // 2. AI가 찾은 공통 혼동 지점 (한 문장)
-  comparisonPair?: ConceptComparisonPair; // 3. 구별해야 할 핵심 개념 비교 (근거가 있을 때만)
-  singleConceptCriterion?: string; // 단일 개념만 확인하면 될 때 핵심 판단 기준
-  nextCheckQuestion: string;    // 4. 다음에 선지를 볼 때 확인할 판단 질문
-  selfReflectQuestion: string;  // 선택한 이유에 맞춘 AI의 짧은 질문 1개
-  primaryReasonCode: DifficultyReasonCode; // 이 카드의 대표 선택 이유 (적응형 전략 결정)
-  customReasonTexts: string[];  // 학생이 직접 입력한 고민 목록
-  needsFurtherCheck: boolean;   // 근거 부족 시 '추가 확인 필요' 표시
-  reviewPoint: string;          // 종합 복습 포인트
-  recommendationReason: string; // 학생의 자기보고(선택 이유/직접 입력)가 어떻게 반영되었는지 설명
-  priorityLabel:
-    | '반복해서 헷갈린 개념'
-    | '우선 복습하면 좋을 개념'
-    | '함께 점검할 개념'
-    | '추가 확인 필요';
-}
-
-/**
- * AI 설명과 비교하기 피드백 구조 (각 항목 1~2문장)
- */
 export interface ReflectionFeedback {
-  wellUnderstood: string;       // 잘 이해한 부분
-  toSupplement: string;         // 보완하면 좋은 부분
-  nextCriterion: string;        // 다음 선지에서 확인할 기준
-  isMock: boolean;              // Mock 데모 피드백 여부
+  wellUnderstood: string;
+  toSupplement: string;
+  nextCriterion: string;
+  isMock: boolean;
   fallbackNotice?: string;
 }
 
-/**
- * 개념별 복습 진행 상태 (3단계)
- */
 export type ReviewProgressStatus = '복습 전' | '정리 중' | '기록 완료';
 
-/**
- * 작성 중인 복습 초안 (새로고침 시에도 입력 보존)
- */
 export interface ConceptReviewDraft {
   examId: string;
   conceptName: string;
@@ -184,44 +287,39 @@ export interface ConceptReviewDraft {
   updatedAt: string;
 }
 
-/**
- * 저장된 개념 복습 로그 (localStorage 누적 저장)
- */
-export interface ConceptReviewLog {
-  logId: string;
-  examId: string;
-  subject: string;
-  conceptId: string;            // 개념명/식별자
+export interface ConceptAnalysisCard {
+  conceptName: string;
   relatedOptionIds: string[];
-  reportedReasons: string[];
-  customReasons: string[];
-  initialExplanation: string;
-  aiFeedback: ReflectionFeedback;
-  finalSummary: string;
-  savedAt: string;
-  completed: boolean;
+  selectedCount: number;
+  distinctQuestionCount: number;
+  repeatPatternLabel: '여러 문항에서 반복' | '한 문항 집중 점검' | '단일 선지 점검';
+  reportedDifficulties: string[];
+  commonConfusionPoint: string;
+  comparisonPair?: ConceptComparisonPair;
+  singleConceptCriterion?: string;
+  nextCheckQuestion: string;
+  selfReflectQuestion: string;
+  primaryReasonCode: DifficultyReasonCode;
+  customReasonTexts: string[];
+  needsFurtherCheck: boolean;
+  reviewPoint: string;
+  recommendationReason: string;
+  priorityLabel:
+    | '반복해서 헷갈린 개념'
+    | '우선 복습하면 좋을 개념'
+    | '함께 점검할 개념'
+    | '추가 확인 필요';
 }
 
-/**
- * 최종 AI 오답 압축 리포트 전체 응답 구조
- */
 export interface AnalysisReportResult {
   examId: string;
-  learningInsight: string;      // 상단 핵심 학습 인사이트 (한 문장)
-  topPriorityReason: string;    // 가장 먼저 복습할 개념 선정 이유 (한 문장)
-  totalSelectedOptions: number; // 선택한 선지 수
-  totalConceptCount: number;    // 복습 주제 수
-  repeatedConceptCount: number; // 여러 문항에서 반복된 개념 수
+  learningInsight: string;
+  topPriorityReason: string;
+  totalSelectedOptions: number;
+  totalConceptCount: number;
+  repeatedConceptCount: number;
   analyzedAt: string;
   mode: 'mock' | 'api';
   fallbackNotice?: string;
   conceptCards: ConceptAnalysisCard[];
 }
-
-/**
- * 4단계 사용자 흐름 스텝
- * 1. 모의고사 선택 + 화면 1(OMR 선지 체크)
- * 2. 화면 2(헷갈린 이유 선택 및 직접 입력)
- * 3. 화면 3(AI 오답 압축 리포트)
- */
-export type WorkflowStep = 'step1_omr' | 'step2_reason' | 'step3_report';

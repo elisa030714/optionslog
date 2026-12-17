@@ -37,10 +37,10 @@ interface AnalyzeBucketPayload {
 interface VercelRequest {
   method?: string;
   body?: {
-    action?: 'analyze' | 'compare_reflection';
+    action?: 'analyze' | 'compare_reflection' | 'tutor_turn';
     examId?: string;
     buckets?: AnalyzeBucketPayload[];
-    // compare_reflection 전용 필드
+    // compare_reflection & tutor_turn 공통/전용 필드
     conceptName?: string;
     relatedOptionIds?: string[];
     primaryReasonCode?: string;
@@ -48,6 +48,13 @@ interface VercelRequest {
     studentExplanation?: string;
     comparisonPair?: unknown;
     options?: AnalyzeOptionPayload[];
+    currentBloomLevel?: string;
+    scaffoldingIntensity?: string;
+    initialDiagnosisNote?: string;
+    lastAction?: string;
+    lastActivity?: unknown;
+    userMessage?: string;
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   };
 }
 
@@ -129,7 +136,126 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     studentExplanation,
     comparisonPair,
     options,
+    currentBloomLevel = 'understand',
+    scaffoldingIntensity = 'medium',
+    initialDiagnosisNote = '',
+    lastAction = 'continue_scaffolding',
+    lastActivity = null,
+    userMessage = '',
+    history = [],
   } = req.body || {};
+
+  // =========================================================================
+  // 분기 0: Bloom 기반 적응형 대화형 AI 튜터 ('tutor_turn')
+  // =========================================================================
+  if (action === 'tutor_turn') {
+    if (
+      !examId ||
+      !conceptName ||
+      !userMessage ||
+      !Array.isArray(relatedOptionIds) ||
+      relatedOptionIds.length === 0
+    ) {
+      return res.status(400).json({
+        error: '튜터 대화에 필요한 파라미터가 누락되었습니다.',
+      });
+    }
+
+    const validOptionIds = getValidOptionIdsForExam(examId);
+    for (const oid of relatedOptionIds) {
+      if (!validOptionIds.has(oid)) {
+        return res.status(400).json({
+          error: `검증되지 않은 선지 ID가 포함되어 있습니다: ${oid}`,
+        });
+      }
+    }
+
+    const tutorPrompt = `당신은 수능 생활과 윤리 3~4등급 중위권 학생을 돕는 Bloom's Taxonomy 기반 AI 복습 튜터 '선지로그 AI'입니다.
+
+[교육학적 설계 원칙]
+1. Bloom 하위 3단계(remember: 기억, understand: 이해, apply: 적용) 중 현재 단계(${currentBloomLevel})에 맞게 지원하세요.
+2. Adaptive Soft Scaffolding:
+   - Contingency: 학생이 "모르겠어요" 또는 오답을 말하면 지원 강도를 high로 높여 쉬운 예시나 선택형 힌트를 주세요.
+   - Fading: 학생이 핵심을 짚으면 힌트를 줄이고(medium -> low) 재평가(OX 퀴즈 / Self-teaching / 적용 문항)로 넘어가세요.
+   - Transfer of Responsibility: 최종 재평가 통과 시에만 isCompleted: true, nextAction: "complete"로 설정하세요.
+3. Self-teaching 및 재평가:
+   - lastAction이 "start_evaluation" 또는 "retry_evaluation"이면 학생의 답변을 검증된 해설(explanation)과 비교해 evaluationResult.passed를 판단하세요.
+   - 목표 미도달(passed: false)이면 절대 완료 처리하지 말고 nextAction: "retry_evaluation", isCompleted: false와 함께 추가 스캐폴딩을 제공하세요.
+4. 대화는 한 번에 하나의 짧은 핵심 질문만 제시하고 불필요한 장문 설명을 피하세요.
+5. 제공된 선지·해설(options)과 모순되는 설명이나 없는 통계는 절대 지어내지 마세요.
+
+반드시 아래 JSON 형식으로만 응답하세요:
+{
+  "bloomLevel": "remember | understand | apply",
+  "diagnosisReason": "현재 판단 근거 1문장",
+  "supportType": "diagnosis | example | comparison | hint | quiz | self_teaching | feedback",
+  "scaffoldingIntensity": "high | medium | low",
+  "message": "학습자에게 보낼 짧고 친절한 한국어 메시지 (1질문 중심)",
+  "quickReplies": ["선택형 응답 예시 1", "선택형 응답 예시 2"],
+  "interactiveActivity": null,
+  "nextAction": "continue_scaffolding | start_evaluation | retry_evaluation | complete",
+  "evaluationResult": null,
+  "isCompleted": false
+}`;
+
+    try {
+      const openAiRes = await fetch(
+        'https://api.openai.com/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            response_format: { type: 'json_object' },
+            temperature: 0.3,
+            max_tokens: 750,
+            messages: [
+              { role: 'system', content: tutorPrompt },
+              {
+                role: 'user',
+                content: JSON.stringify({
+                  conceptName,
+                  currentBloomLevel,
+                  scaffoldingIntensity,
+                  initialDiagnosisNote,
+                  lastAction,
+                  lastActivity,
+                  options,
+                  recentHistory: history.slice(-6),
+                  studentReply: userMessage.slice(0, 400),
+                }),
+              },
+            ],
+          }),
+        }
+      );
+
+      if (!openAiRes.ok) {
+        const errText = await openAiRes.text();
+        return res.status(openAiRes.status).json({
+          error: `OpenAI API 오류 (${openAiRes.status})`,
+          details: errText.slice(0, 200),
+        });
+      }
+
+      const completion = (await openAiRes.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const rawContent = completion.choices?.[0]?.message?.content || '{}';
+      const parsed = JSON.parse(rawContent) as Record<string, unknown>;
+      return res.status(200).json(parsed);
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'AI 튜터 응답 생성 중 오류가 발생했습니다.',
+      });
+    }
+  }
 
   // =========================================================================
   // 분기 1: 'AI 설명과 비교하기' (학생의 최초 설명을 검증된 해설과 비교)
