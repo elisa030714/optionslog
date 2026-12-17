@@ -746,50 +746,77 @@ export async function processTutorTurn(params: {
       const userAns = pickedO ? 'O' : 'X';
       const passed = userAns === activity.correctAnswer;
 
+      const previousFailCount = session.messages.filter(
+        (m) => m.sender === 'ai' && m.turnMeta?.evaluationResult?.passed === false
+      ).length;
+
       if (passed) {
-        const finalLevel =
-          session.currentBloomLevel === 'unknown'
-            ? activity.type === 'transfer_option'
-              ? 'apply'
-              : 'remember'
-            : session.currentBloomLevel;
+        const targetLevel =
+          activity.targetBloomLevel && activity.targetBloomLevel !== 'unknown'
+            ? activity.targetBloomLevel
+            : session.currentBloomLevel === 'unknown'
+              ? activity.type === 'transfer_option'
+                ? 'apply'
+                : 'remember'
+              : session.currentBloomLevel;
+
+        // OX 문항은 우연한 정답(찍기)을 방지하기 위해 완료 전 판단 근거를 1문장으로 확인
         return {
-          bloomLevel: finalLevel,
-          learningStage: 'completed',
-          diagnosisReason: '재평가 문항 정확히 해결',
-          supportType: 'feedback',
+          bloomLevel: targetLevel,
+          learningStage: 'evaluation',
+          diagnosisReason: 'OX 정답 선택 확인 — 우연한 정답 방지를 위한 판단 근거 검증',
+          supportType: 'self_teaching',
           scaffoldingIntensity: 'low',
-          message: `정확해요! 정답은 **${activity.correctAnswer}**입니다.\n\n**근거 확인:** ${evalOpt?.explanation ?? ''}\n\n스스로 선지의 정오를 가려내며 이번 단계 목표에 도달했어요!`,
-          quickReplies: [],
-          nextAction: 'complete',
-          evaluationResult: {
-            passed: true,
-            wellUnderstood: `${activity.correctAnswer} 판단을 정확히 맞히며 핵심 기준을 적용했습니다.`,
-            toSupplement:
-              evalOpt?.explanation ||
-              '다음에도 선지 속 조건을 먼저 확인해 보세요.',
+          message: `정답은 **${activity.correctAnswer}**가 맞아요! 다만 우연히 맞힌 것이 아닌지 확인하기 위해, **왜 그렇게 판단했는지 핵심 근거를 한 문장으로** 설명해 줄래요?`,
+          quickReplies: [
+            '개념이 기억나지 않아 찍었어요',
+            '비슷한 개념과 헷갈려 근거를 모르겠어요',
+          ],
+          interactiveActivity: {
+            type: 'self_teaching',
+            prompt: `[판단 근거 확인] "${activity.prompt}"가 ${activity.correctAnswer}인 이유를 내 말로 설명해 보세요.`,
+            relatedOptionId: evalOpt?.optionId,
+            targetBloomLevel: targetLevel,
           },
-          isCompleted: true,
+          nextAction: 'start_evaluation',
+          isCompleted: false,
           isMock: true,
           apiFallbackReason,
         };
       }
 
-      // 목표 미도달 → 학습 단계로 복귀해 오개념 원인 설명 후 새 문항 재평가 유도
+      // 목표 미도달 → 적용 단계 등에서 반복 오답 시 하위 인지 수준(이해/기억)으로 하향 조정
+      const totalFails = previousFailCount + 1;
+      const shouldStepDownFromApply =
+        session.currentBloomLevel === 'apply' && totalFails >= 2;
+      const steppedDownLevel: BloomLevel = shouldStepDownFromApply
+        ? totalFails >= 3 || (evalOpt?.questionWrongRate ?? 50) < 35
+          ? 'remember'
+          : 'understand'
+        : session.currentBloomLevel === 'unknown'
+          ? 'remember'
+          : session.currentBloomLevel;
+
       return {
-        bloomLevel:
-          session.currentBloomLevel === 'unknown'
-            ? 'remember'
-            : session.currentBloomLevel,
+        bloomLevel: steppedDownLevel,
         learningStage: 'scaffolding',
-        diagnosisReason: '재평가 미도달 — 학습 단계 복귀 후 새 문항으로 재평가',
+        diagnosisReason: shouldStepDownFromApply
+          ? `적용 단계 반복 오답(${totalFails}회) — ${steppedDownLevel === 'remember' ? '기억' : '이해'} 단계로 하향 조정해 기초 보완`
+          : '재평가 미도달 — 학습 단계 복귀 후 새 문항으로 재평가',
         supportType: 'feedback',
         scaffoldingIntensity: 'high',
-        message: `아쉽지만 **${userAns}**가 아니에요. 왜 헷갈렸는지 핵심 근거부터 다시 짚고 넘어갈게요.\n\n**공식 해설 근거:** "${evalOpt?.explanation ?? ''}"\n\n방금 짚은 기준을 정리했다면 **새로운 확인 문항**에 도전해 볼까요?`,
-        quickReplies: [
-          '이해했어요, 새 확인 문제 풀래요',
-          '조금 더 쉽게 설명해 주세요',
-        ],
+        message: shouldStepDownFromApply
+          ? `아쉽지만 **${userAns}**가 아니에요. 적용 문항에서 반복해서 막히는 것을 보니, 문제 풀이 전에 **${steppedDownLevel === 'remember' ? '기초 개념의 뜻' : '유사 개념 구별 기준'}**부터 다시 잡는 게 좋겠어요.\n\n**공식 해설 근거:** "${evalOpt?.explanation ?? ''}"\n\n이 기준을 바탕으로 다시 차근차근 정리해 볼까요?`
+          : `아쉽지만 **${userAns}**가 아니에요. 왜 헷갈렸는지 핵심 근거부터 다시 짚고 넘어갈게요.\n\n**공식 해설 근거:** "${evalOpt?.explanation ?? ''}"\n\n방금 짚은 기준을 정리했다면 **새로운 확인 문항**에 도전해 볼까요?`,
+        quickReplies: shouldStepDownFromApply
+          ? [
+              '네, 기초 개념부터 다시 설명해 주세요',
+              '두 입장의 차이를 예시로 보여주세요',
+            ]
+          : [
+              '이해했어요, 새 확인 문제 풀래요',
+              '조금 더 쉽게 설명해 주세요',
+            ],
         nextAction: 'continue_scaffolding',
         evaluationResult: {
           passed: false,
@@ -883,43 +910,82 @@ export async function processTutorTurn(params: {
       };
     }
 
-    // 1-B. Self-teaching 평가 (핵심 키워드 포함 여부 및 길이 검증)
-    if (isAskingHelp) {
+    // 1-B. Self-teaching 및 판단 근거 확인 평가
+    const isGuessed = trimmed.includes('찍었');
+    if (isGuessed || isAskingHelp || (isConfused && trimmed.length < 15)) {
+      const fallbackLvl: BloomLevel =
+        isGuessed || trimmed.includes('기억') || trimmed.includes('모르겠')
+          ? 'remember'
+          : 'understand';
       return {
-        bloomLevel: 'understand',
-        learningStage: 'evaluation',
-        diagnosisReason: 'Self-teaching 중 힌트 요청 — 스캐폴딩 제공',
-        supportType: 'hint',
+        bloomLevel: fallbackLvl,
+        learningStage: 'scaffolding',
+        diagnosisReason: isGuessed
+          ? '우연한 정답 확인 — 기억/이해 단계 스캐폴딩으로 복귀'
+          : '판단 근거 설명 어려움 — 하위 단계 스캐폴딩으로 복귀',
+        supportType: fallbackLvl === 'remember' ? 'example' : 'comparison',
         scaffoldingIntensity: 'high',
-        message: `부담 갖지 마세요! 아래 힌트를 참고해 핵심 기준 한 가지만 내 말로 적어보세요.\n\n**핵심 힌트:** "${primaryOpt?.explanation ?? ''}"`,
-        quickReplies: [],
-        interactiveActivity: {
-          type: 'self_teaching',
-          prompt: `${session.conceptName}의 핵심 구별 기준을 한두 문장으로 적어주세요.`,
+        message: `솔직하게 말해줘서 고마워요! 찍어서 넘어가기보다 **${fallbackLvl === 'remember' ? '핵심 개념의 뜻' : '구별 기준'}**부터 확실히 짚고 넘어가요.\n\n**공식 해설:** "${evalOpt?.explanation ?? primaryOpt?.explanation ?? ''}"\n\n이 설명을 보니 조금 이해가 되나요?`,
+        quickReplies: [
+          '네, 이제 이해됐어요! 새 확인 문제 풀래요',
+          '조금 더 쉽게 설명해 주세요',
+        ],
+        nextAction: 'continue_scaffolding',
+        evaluationResult: {
+          passed: false,
+          wellUnderstood: '근거가 확실하지 않음을 스스로 점검한 점이 좋습니다.',
+          toSupplement:
+            evalOpt?.explanation ??
+            primaryOpt?.explanation ??
+            '핵심 기준을 다시 확인해 주세요.',
         },
-        nextAction: 'retry_evaluation',
         isCompleted: false,
         isMock: true,
         apiFallbackReason,
       };
     }
 
-    const passed = matched.length >= 2 && trimmed.length >= 10;
+    const evalKeywords = Array.from(
+      new Set([
+        ...keywords,
+        ...(evalOpt?.thinkers ?? []),
+        ...(evalOpt?.conceptTags ?? []),
+        ...(evalOpt?.explanation
+          .replace(/[^가-힣a-zA-Z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 2) ?? []),
+      ])
+    );
+    const evalMatched = evalKeywords.filter((kw) => trimmed.includes(kw));
+    const passed = evalMatched.length >= 1 && trimmed.length >= 10;
 
     if (passed) {
+      const verifiedLevel: BloomLevel =
+        activity?.targetBloomLevel && activity.targetBloomLevel !== 'unknown'
+          ? activity.targetBloomLevel
+          : session.currentBloomLevel === 'unknown'
+            ? 'understand'
+            : session.currentBloomLevel;
+      const lvlLabel =
+        verifiedLevel === 'remember'
+          ? '기억(Remember)'
+          : verifiedLevel === 'apply'
+            ? '적용(Apply)'
+            : '이해(Understand)';
+
       return {
-        bloomLevel: 'understand',
+        bloomLevel: verifiedLevel,
         learningStage: 'completed',
-        diagnosisReason: 'Self-teaching 핵심 개념 설명 확인',
+        diagnosisReason: '판단 근거(Self-teaching) 검증 완료',
         supportType: 'feedback',
         scaffoldingIntensity: 'low',
-        message: `정말 잘 설명해 주셨어요! **'${matched.slice(0, 3).join(', ')}'** 핵심 포인트를 정확히 짚어내셨습니다.\n\n스스로 설명하는 데 성공했으므로 **이해(Understand)** 단계 평가를 통과했어요!`,
+        message: `정말 잘 설명해 주셨어요! **'${evalMatched.slice(0, 3).join(', ')}'** 핵심 근거를 정확히 짚어내셨습니다.\n\n판단 근거까지 스스로 설명했으므로 **${lvlLabel}** 단계 평가를 통과했어요!`,
         quickReplies: [],
         nextAction: 'complete',
         evaluationResult: {
           passed: true,
-          wellUnderstood: `'${matched.slice(0, 3).join(', ')}' 핵심 개념을 자신의 말로 설명했습니다.`,
-          toSupplement: `공식 해설 요약: ${primaryOpt?.explanation ?? ''}`,
+          wellUnderstood: `'${evalMatched.slice(0, 3).join(', ')}' 핵심 근거를 자신의 말로 설명했습니다.`,
+          toSupplement: `공식 해설 요약: ${evalOpt?.explanation ?? primaryOpt?.explanation ?? ''}`,
         },
         isCompleted: true,
         isMock: true,
@@ -929,29 +995,38 @@ export async function processTutorTurn(params: {
 
     // Self-teaching 미도달 → 누락된 핵심 조건 안내 후 재평가
     return {
-      bloomLevel: 'understand',
+      bloomLevel:
+        session.currentBloomLevel === 'unknown'
+          ? 'understand'
+          : session.currentBloomLevel,
       learningStage: 'evaluation',
-      diagnosisReason: 'Self-teaching 보완 필요 — 핵심 조건 힌트 제공',
+      diagnosisReason: '판단 근거 보완 필요 — 핵심 조건 힌트 제공',
       supportType: 'hint',
       scaffoldingIntensity: 'high',
       message: `${
-        matched.length > 0
-          ? `**'${matched[0]}'** 부분은 잘 짚으셨어요! 다만 핵심 조건이 조금 더 들어가면 완벽해요.`
-          : '아직 핵심 구별 기준이 충분히 드러나지 않았어요.'
-      }\n\n**보완 힌트:** "${primaryOpt?.explanation ?? ''}"\n\n위 내용을 참고해서 **핵심 기준 한 가지**를 넣어 다시 설명해 줄래요?`,
-      quickReplies: [],
+        evalMatched.length > 0
+          ? `**'${evalMatched[0]}'** 부분은 잘 짚으셨어요! 다만 핵심 조건이 조금 더 들어가면 완벽해요.`
+          : '아직 판단 근거가 충분히 드러나지 않았어요.'
+      }\n\n**보완 힌트:** "${evalOpt?.explanation ?? primaryOpt?.explanation ?? ''}"\n\n위 내용을 참고해서 **핵심 기준 한 가지**를 넣어 다시 설명해 줄래요?`,
+      quickReplies: [
+        '개념이 기억나지 않아 찍었어요',
+        '비슷한 개념과 헷갈려 근거를 모르겠어요',
+      ],
       interactiveActivity: {
         type: 'self_teaching',
         prompt: `${session.conceptName}의 핵심 기준을 다시 한 번 쉽게 설명해 주세요.`,
+        relatedOptionId: evalOpt?.optionId,
+        targetBloomLevel: activity?.targetBloomLevel ?? session.currentBloomLevel,
       },
       nextAction: 'retry_evaluation',
       evaluationResult: {
         passed: false,
         wellUnderstood:
-          matched.length > 0
-            ? `'${matched[0]}' 관련 방향은 적절했습니다.`
-            : '개념을 설명하려는 시도는 좋았어요.',
+          evalMatched.length > 0
+            ? `'${evalMatched[0]}' 관련 방향은 적절했습니다.`
+            : '근거를 설명하려는 시도는 좋았어요.',
         toSupplement:
+          evalOpt?.explanation ??
           primaryOpt?.explanation ??
           '해설의 핵심 조건이나 사상가의 입장을 포함해 설명해 보세요.',
       },

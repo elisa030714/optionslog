@@ -190,6 +190,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
    - 만약 1, 2, 3번 객관식이나 선택형 질문을 냈다면, 반드시 interactiveActivity에 { "type": "term_select" 또는 "ox_quiz", "prompt": "...", "choices": ["보기1", "보기2", "보기3"], "correctAnswer": "choices 중 정확한 정답 문자열 1개", "sourceLabel": "[AI 생성 확인 문제]", "isAiGenerated": true }를 채우고 quickReplies도 동일하게 맞추세요.
    - presentedPrompts에 이미 나온 문항/선지/표현만 바꾼 동일 문장은 절대 "새로운 확인 선지"로 다시 출제하지 마세요. 새 확인 문항이 필요하면 검증된 해설(options[].explanation)을 바탕으로 새로운 사례/상황을 적용하는 문항을 만들고 sourceLabel에 "[AI 생성 확인 문제]"를 명시하세요.
    - 평가 중에는 정답을 직접 암시하지 마세요. 힌트가 필요하거나 오답이면 learningStage를 "scaffolding"으로 돌려보내 개념을 설명한 뒤 다음 턴에 새 문항으로 재평가하세요.
+   - OX 문항은 우연히 맞힐 수 있으므로, 학생이 O/X를 맞혔더라도 즉시 완료(isCompleted: true)하지 말고 "왜 그렇게 판단했는지 한 문장으로" 판단 근거(self_teaching)를 물어본 뒤 근거가 타당할 때만 최종 완료 처리하세요.
+   - 적용(apply) 단계에서 지속적으로 오답이 발생하고 그 원인이 개념 이해 부족이나 기억 부족으로 확인되면, 하위 인지 수준(understand 또는 remember)으로 bloomLevel을 내려서 기초부터 다시 지원하세요.
    - 학생이 번호("1", "1번", "①" 등)나 해당 보기 내용을 답했을 때 correctAnswer(또는 정답 보기)와 일치하면 반드시 evaluationResult.passed: true, isCompleted: true, nextAction: "complete"로 판정하세요. 절대로 모든 보기를 오답 처리하지 마세요.
    - 선지의 정오(O/X) 판정은 반드시 입력 데이터의 options[].correctJudgment(true=O, false=X)를 기준으로 삼으세요.
    - 반드시 학습자의 직전 답변(studentReply)에서 맞은 점이나 혼동 지점을 구체적으로 언급하며 후속 질문을 생성하세요.
@@ -273,10 +275,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       // 직전 활동에 명시된 정답(correctAnswer)이 있고 학생이 그 정답을 정확히 선택했으면 서버에서도 통과 보장
       const prevAct = lastActivity as
-        | { correctAnswer?: string; choices?: string[] }
+        | { type?: string; correctAnswer?: string; choices?: string[] }
         | null
         | undefined;
-      if (prevAct?.correctAnswer && userMessage) {
+      if (
+        prevAct?.correctAnswer &&
+        prevAct.type !== 'ox_quiz' &&
+        prevAct.type !== 'transfer_option' &&
+        userMessage
+      ) {
         const normReply = userMessage.trim().toUpperCase();
         const normAns = prevAct.correctAnswer.trim().toUpperCase();
         const isOxMatch =
