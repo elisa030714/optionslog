@@ -308,6 +308,72 @@ export function App() {
     saveAnalyzeMode(mode);
   };
 
+  // 다음 Bloom 단계 도전하기
+  const handleChallengeNextStage = (
+    sess: TutorSessionState,
+    nextLevel: 'remember' | 'understand' | 'apply'
+  ) => {
+    const levelLabel =
+      nextLevel === 'remember'
+        ? '기억'
+        : nextLevel === 'understand'
+          ? '이해'
+          : '적용';
+    const nextMsg = {
+      id: `msg_ai_${Date.now()}`,
+      sender: 'ai' as const,
+      text: `좋아요! 이제 **${sess.conceptName}**의 **${levelLabel} 단계**에 도전해 볼게요.\n\n${
+        nextLevel === 'understand'
+          ? '방금 확인한 개념을 바탕으로, **이 입장과 다른 사상가(또는 반대 주장)가 구분되는 핵심 기준**을 한두 문장으로 설명해 볼까요?'
+          : nextLevel === 'apply'
+            ? '이제 개념 이해를 바탕으로 실제 기출 선지에 적용해 볼게요. 준비되셨나요?'
+            : '핵심 용어와 사상가의 기본 주장을 먼저 떠올려 볼까요?'
+      }`,
+      timestamp: new Date().toLocaleTimeString('ko-KR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      turnMeta: {
+        bloomLevel: nextLevel,
+        learningStage: 'scaffolding' as const,
+        diagnosisReason: `학습자가 ${levelLabel} 단계 도전을 선택함`,
+        supportType:
+          nextLevel === 'understand'
+            ? ('comparison' as const)
+            : ('hint' as const),
+        scaffoldingIntensity:
+          nextLevel === 'apply' ? ('low' as const) : ('medium' as const),
+        quickReplies:
+          nextLevel === 'apply'
+            ? ['네, 적용 문제 풀어볼게요!', '힌트 먼저 볼래요']
+            : ['힌트 먼저 볼래요'],
+        nextAction: 'continue_scaffolding' as const,
+        isCompleted: false,
+        isMock: analyzeMode === 'mock',
+      },
+    };
+
+    const nextSession: TutorSessionState = {
+      ...sess,
+      currentBloomLevel: nextLevel,
+      learningStage: 'scaffolding',
+      status: '학습 중',
+      messages: [...sess.messages, nextMsg],
+      updatedAt: new Date().toISOString(),
+    };
+    const nextSessions = saveTutorSession(nextSession);
+    setSessionsMap(nextSessions);
+
+    const nextMastery = updateConceptBloomMastery({
+      conceptName: sess.conceptName,
+      level: nextLevel,
+      status: '학습 중',
+      initialDiagnosis: sess.initialDiagnosisNote,
+      latestResultSummary: `${levelLabel} 단계 도전 시작`,
+    });
+    setMasteryMap(nextMastery);
+  };
+
   return (
     <div className="v2-app-shell">
       <V2Sidebar
@@ -355,10 +421,12 @@ export function App() {
           <AiTutorView
             session={activeSession}
             clusters={allClusters}
+            masteryMap={masteryMap}
             analyzeMode={analyzeMode}
             isInitializing={isTutorInitializing}
             onSelectClusterToStart={handleStartTutorForCluster}
             onUpdateSession={handleUpdateSession}
+            onChallengeNextStage={handleChallengeNextStage}
             onNavigateTab={setActiveTab}
           />
         )}

@@ -225,7 +225,7 @@ export function LogInputView({
           </span>
         </div>
 
-        <div className="v2-omr-rows">
+        <div className="v2-omr-rows v2-omr-rows--2col">
           {questionGroups.map((group) => {
             const selectedInQ = group.options.filter(
               (o) => inputsMap[o.optionId]?.selected

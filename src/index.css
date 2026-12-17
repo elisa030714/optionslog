@@ -1696,4 +1696,207 @@ select {
     grid-template-columns: 110px repeat(3, 1fr);
     gap: 8px;
   }
+
+  .v2-omr-rows--2col {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================================
+   선지로그 2.0 최종 고도화 추가 스타일
+   ============================================================================ */
+
+.v2-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.v2-btn-hero-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 11px 18px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.v2-btn-hero-outline:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.v2-priority-card {
+  margin-bottom: 18px;
+  padding: 20px 24px;
+}
+
+.v2-priority-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.v2-priority-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v2-priority-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.v2-priority-row:hover {
+  border-color: var(--primary);
+  background: #f8faff;
+}
+
+.v2-priority-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.v2-priority-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.v2-priority-done {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.v2-priority-right {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+/* 2열 OMR 그리드 */
+.v2-omr-rows--2col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.v2-omr-rows--2col .v2-omr-row {
+  padding: 11px 14px;
+}
+
+.v2-omr-rows--2col .v2-omr-bubbles {
+  gap: 6px;
+}
+
+.v2-omr-rows--2col .v2-omr-bubble {
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+
+/* AI 튜터 헤더 개념 전환 & 결과 화면 */
+.v2-tutor-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.v2-concept-switcher {
+  height: 36px;
+  max-width: 190px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.v2-result-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.v2-result-row {
+  display: grid;
+  grid-template-columns: 116px 1fr;
+  gap: 10px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.v2-result-label {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.v2-result-val {
+  color: var(--text-secondary);
+}
+
+.v2-result-bloom-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.v2-result-bloom-pill {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+}
+
+.v2-result-bloom-pill.is-pass {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: var(--success);
+}
+
+.v2-complete-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.v2-map-col-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }

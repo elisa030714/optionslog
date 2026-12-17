@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   BloomLevel,
+  ConceptBloomProgress,
   ConceptCluster,
   LearningStage,
   MainNavTab,
@@ -27,12 +28,17 @@ import {
 interface AiTutorViewProps {
   session: TutorSessionState | null;
   clusters: ConceptCluster[];
+  masteryMap: Record<string, ConceptBloomProgress>;
   analyzeMode: 'mock' | 'api';
   isInitializing?: boolean;
   onSelectClusterToStart: (cluster: ConceptCluster) => void;
   onUpdateSession: (
     updated: TutorSessionState,
     evaluationPassed?: boolean
+  ) => void;
+  onChallengeNextStage: (
+    session: TutorSessionState,
+    nextLevel: 'remember' | 'understand' | 'apply'
   ) => void;
   onNavigateTab: (tab: MainNavTab) => void;
 }
@@ -152,10 +158,12 @@ function TutorRichMessage({ text }: { text: string }) {
 export function AiTutorView({
   session,
   clusters,
+  masteryMap,
   analyzeMode,
   isInitializing = false,
   onSelectClusterToStart,
   onUpdateSession,
+  onChallengeNextStage,
   onNavigateTab,
 }: AiTutorViewProps) {
   const [inputValue, setInputValue] = useState('');
@@ -238,14 +246,43 @@ export function AiTutorView({
   // 최신 질문과 선택형 답변 항상 동기화
   const stackedChoices = (() => {
     if (session.status === '평가 통과' || lastMeta?.isCompleted) return [];
-    const activityChoices = lastMeta?.interactiveActivity?.choices ?? [];
     const quick = lastMeta?.quickReplies ?? [];
+    if (lastMeta?.interactiveActivity?.type === 'self_teaching') {
+      return quick;
+    }
+    const activityChoices = lastMeta?.interactiveActivity?.choices ?? [];
     const merged = [...quick];
     for (const c of activityChoices) {
       if (!merged.includes(c)) merged.push(c);
     }
     return merged;
   })();
+
+  const conceptMastery: ConceptBloomProgress = masteryMap[session.conceptName] ?? {
+    conceptName: session.conceptName,
+    remember: '미평가',
+    understand: '미평가',
+    apply: '미평가',
+    updatedAt: '',
+  };
+
+  const nextChallengeLevel: 'remember' | 'understand' | 'apply' | null =
+    conceptMastery.remember !== '평가 통과'
+      ? 'remember'
+      : conceptMastery.understand !== '평가 통과'
+        ? 'understand'
+        : conceptMastery.apply !== '평가 통과'
+          ? 'apply'
+          : null;
+
+  const nextChallengeLabel =
+    nextChallengeLevel === 'remember'
+      ? '기억'
+      : nextChallengeLevel === 'understand'
+        ? '이해'
+        : nextChallengeLevel === 'apply'
+          ? '적용'
+          : '';
 
   const currentStage: LearningStage =
     session.status === '평가 통과'
@@ -347,15 +384,37 @@ export function AiTutorView({
               </div>
             </div>
 
-            <button
-              type="button"
-              className={`v2-ref-toggle-btn ${showRefPanel ? 'active' : ''}`}
-              onClick={() => setShowRefPanel((prev) => !prev)}
-              title="관련 선지 및 해설 보기"
-              aria-label="관련 선지 및 해설 보기"
-            >
-              <BookOpenIcon size={18} />
-            </button>
+            <div className="v2-tutor-header-actions">
+              {clusters.length > 1 && (
+                <select
+                  className="v2-concept-switcher"
+                  value={session.conceptName}
+                  onChange={(e) => {
+                    const target = clusters.find(
+                      (c) => c.conceptName === e.target.value
+                    );
+                    if (target) onSelectClusterToStart(target);
+                  }}
+                  aria-label="다른 복습 개념으로 이동"
+                >
+                  {clusters.map((c) => (
+                    <option key={c.conceptName} value={c.conceptName}>
+                      {c.conceptName}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                className={`v2-ref-toggle-btn ${showRefPanel ? 'active' : ''}`}
+                onClick={() => setShowRefPanel((prev) => !prev)}
+                title="관련 선지 및 해설 보기"
+                aria-label="관련 선지 및 해설 보기"
+              >
+                <BookOpenIcon size={18} />
+              </button>
+            </div>
           </header>
 
           {/* 4단계 학습 진행 상태 바 (수준 진단 · 맞춤 학습 · 이해도 확인 · 완료) */}
@@ -447,32 +506,90 @@ export function AiTutorView({
               </div>
             )}
 
-            {/* 학습 목표 도달 완료 카드 */}
+            {/* 학습 목표 도달 복습 결과 화면 */}
             {session.status === '평가 통과' && (
               <div className="v2-complete-banner">
                 <div className="v2-complete-head">
                   <CheckCircleIcon size={20} />
-                  <strong>이해도 재평가 통과 · 학습 목표 도달</strong>
+                  <strong>복습 완료 · 이해도 재평가 통과</strong>
                 </div>
-                {lastMeta?.evaluationResult && (
-                  <div className="v2-complete-summary">
-                    <p>
-                      <strong>잘 이해한 점:</strong>{' '}
-                      {lastMeta.evaluationResult.wellUnderstood}
-                    </p>
-                    <p>
-                      <strong>다음 확인 기준:</strong>{' '}
-                      {lastMeta.evaluationResult.toSupplement}
-                    </p>
+
+                <div className="v2-result-grid">
+                  <div className="v2-result-row">
+                    <span className="v2-result-label">초기 진단 결과</span>
+                    <span className="v2-result-val">
+                      {session.initialDiagnosisNote || '오답 선지 기반 진단'}
+                    </span>
                   </div>
-                )}
+                  <div className="v2-result-row">
+                    <span className="v2-result-label">재평가 결과</span>
+                    <span className="v2-result-val">
+                      {lastMeta?.evaluationResult?.wellUnderstood ||
+                        '확인 문항을 정확히 해결했습니다.'}
+                    </span>
+                  </div>
+                  <div className="v2-result-row">
+                    <span className="v2-result-label">개선 및 확인 기준</span>
+                    <span className="v2-result-val">
+                      {lastMeta?.evaluationResult?.toSupplement ||
+                        '공식 해설의 핵심 조건을 스스로 적용했습니다.'}
+                    </span>
+                  </div>
+                  <div className="v2-result-row">
+                    <span className="v2-result-label">다음 학습 목표</span>
+                    <span className="v2-result-val">
+                      {conceptMastery.recommendedNextGoal ||
+                        (nextChallengeLevel
+                          ? `${nextChallengeLabel} 단계 이해도 확인하기`
+                          : '기억·이해·적용 3단계 평가 모두 통과')}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 기억·이해·적용 단계별 실제 평가 상태 */}
+                <div className="v2-result-bloom-row">
+                  {(
+                    [
+                      { key: 'remember', label: '기억' },
+                      { key: 'understand', label: '이해' },
+                      { key: 'apply', label: '적용' },
+                    ] as const
+                  ).map((st) => {
+                    const statusVal = conceptMastery[st.key];
+                    return (
+                      <div
+                        key={st.key}
+                        className={`v2-result-bloom-pill ${
+                          statusVal === '평가 통과' ? 'is-pass' : ''
+                        }`}
+                      >
+                        <span>{st.label}</span>
+                        <strong>
+                          {statusVal === '평가 통과' ? '통과' : statusVal}
+                        </strong>
+                      </div>
+                    );
+                  })}
+                </div>
+
                 <div className="v2-complete-actions">
+                  {nextChallengeLevel && (
+                    <button
+                      type="button"
+                      className="v2-btn-primary"
+                      onClick={() =>
+                        onChallengeNextStage(session, nextChallengeLevel)
+                      }
+                    >
+                      {nextChallengeLabel} 단계 도전하기 →
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="v2-btn-primary"
+                    className="v2-btn-secondary"
                     onClick={() => onNavigateTab('learning')}
                   >
-                    학습 기록에서 확인하기 →
+                    오늘 학습 종료하기
                   </button>
                 </div>
               </div>

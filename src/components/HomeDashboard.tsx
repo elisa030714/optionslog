@@ -107,6 +107,13 @@ export function HomeDashboard({
                 >
                   AI 복습 시작하기 →
                 </button>
+                <button
+                  type="button"
+                  className="v2-btn-hero-outline"
+                  onClick={() => onNavigateTab('log')}
+                >
+                  새로운 오답 등록
+                </button>
               </div>
             </>
           ) : (
@@ -216,6 +223,43 @@ export function HomeDashboard({
           <div className="v2-stat-label">복습 완료</div>
         </div>
       </section>
+
+      {/* 우선 복습 개념 목록 */}
+      {clusters.length > 0 && (
+        <section className="v2-card v2-priority-card" aria-label="우선 복습 개념">
+          <div className="v2-priority-head">
+            <h2 className="v2-section-title">우선 복습 개념</h2>
+            <button
+              type="button"
+              className="v2-link-muted"
+              onClick={() => onNavigateTab('log')}
+            >
+              오답 더 등록하기 →
+            </button>
+          </div>
+          <div className="v2-priority-list">
+            {clusters.slice(0, 4).map((c) => {
+              const done = isConceptCompleted(c.conceptName);
+              return (
+                <button
+                  key={c.conceptName}
+                  type="button"
+                  className="v2-priority-row"
+                  onClick={() => onStartTutorForCluster(c)}
+                >
+                  <div className="v2-priority-left">
+                    <span className="v2-priority-name">{c.conceptName}</span>
+                    {done && <span className="v2-priority-done">완료</span>}
+                  </div>
+                  <span className="v2-priority-right">
+                    {c.selectedCount}개 선지 ›
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* 선지로그 학습 방법 3단계 가이드 */}
       <section className="v2-card v2-guide-card" aria-label="선지로그 학습 방법">

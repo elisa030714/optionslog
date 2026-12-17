@@ -245,24 +245,16 @@ export function createInitialTutorSession(
   let firstMsgText = '';
   let quickReplies: string[] = [];
   let supportType: TutorTurnResponse['supportType'] = 'diagnosis';
-  let interactiveActivity: InteractiveActivity | undefined;
 
   if (currentBloom === 'remember') {
     intensity = 'high';
     supportType = 'example';
-    firstMsgText = `**${cluster.conceptName}**의 핵심 뜻부터 부담 없이 가볍게 확인해 볼게요.\n\n선지("${primaryOpt?.optionText ?? ''}")를 보았을 때, **${thinkerStr}** 하면 가장 먼저 떠오르는 단어나 느낌을 골라볼까요?`;
+    firstMsgText = `**${cluster.conceptName}**의 핵심 뜻부터 부담 없이 가볍게 확인해 볼게요.\n\n선지("${primaryOpt?.optionText ?? ''}")를 보았을 때, **${thinkerStr}**의 핵심 주장에 대해 지금 기억나는 내용이 있나요?`;
     quickReplies = [
-      '모르겠어요, 쉬운 예시로 알려주세요',
-      '힌트 주세요',
+      '전혀 기억나지 않아요, 쉬운 예시로 알려주세요',
+      '단어는 아는데 정확한 뜻이 헷갈려요',
+      '비슷한 다른 사상가와 자꾸 섞여요',
     ];
-    interactiveActivity = {
-      type: 'term_select',
-      prompt: `'${cluster.conceptName}'과 가장 밀접한 핵심 키워드/설명을 골라보세요.`,
-      choices: [
-        primaryOpt?.explanation.slice(0, 48) + '...' || '핵심 원리 기억하기',
-        '모르겠어요 (쉬운 설명 듣기)',
-      ],
-    };
   } else if (currentBloom === 'understand') {
     intensity = avgWrongRate < 35 ? 'high' : 'medium';
     supportType = 'comparison';
@@ -270,21 +262,21 @@ export function createInitialTutorSession(
       thinkers.length >= 2
         ? `**${thinkers[0]}**과 **${thinkers[1]}**의 입장이`
         : `**${thinkerStr}**의 주장이 다른 입장과`;
-    firstMsgText = `개념은 어느 정도 알고 계시네요! 이제 ${contrastNote} 어디에서 갈리는지 같이 짚어볼게요.\n\n${
+    firstMsgText = `**${cluster.conceptName}**에서 ${contrastNote} 어디에서 갈리는지 같이 짚어볼게요.\n\n${
       cluster.diagnosisSummary ? `*(진단 참고: ${cluster.diagnosisSummary})*\n\n` : ''
-    }이 선지("${primaryOpt?.optionText ?? ''}")에서 **${thinkerStr}**의 입장을 가르는 가장 핵심 기준은 무엇이라고 생각하나요?`;
+    }이 선지("${primaryOpt?.optionText ?? ''}")에서 **${thinkerStr}**의 입장을 가르는 핵심 기준은 무엇이라고 생각하나요?`;
     quickReplies = [
       '두 사상가의 판단 기준이 자꾸 섞여요',
-      '힌트 주세요',
-      '모르겠어요',
+      '개념 뜻 자체를 잘 모르겠어요',
+      '개념은 알겠는데 선지 적용이 어려워요',
     ];
   } else if (currentBloom === 'apply') {
     intensity = 'low';
     supportType = 'hint';
-    firstMsgText = `개념은 이미 이해하고 계시니, 실제 선지에 적용하는 연습만 하면 돼요!\n\n체크하신 선지(**"${primaryOpt?.optionText ?? ''}"**)의 문장에서 정오를 결정짓는 **핵심 단서나 조건**은 어느 부분이라고 보셨나요?`;
+    firstMsgText = `개념의 큰 틀은 알고 계시니, 실제 선지에 적용하는 연습을 해볼게요!\n\n체크하신 선지(**"${primaryOpt?.optionText ?? ''}"**)의 문장에서 정오를 결정짓는 **핵심 단서나 조건**은 어느 부분이라고 보셨나요?`;
     quickReplies = [
       '문장 속 핵심 조건을 못 찾겠어요',
-      '힌트 주세요',
+      '사실 개념부터 다시 확인하고 싶어요',
     ];
   } else {
     // '어디서 헷갈렸는지 잘 모르겠어요' → 진단 전이므로 currentBloom = 'unknown' 유지
@@ -313,7 +305,6 @@ export function createInitialTutorSession(
       supportType,
       scaffoldingIntensity: intensity,
       quickReplies,
-      interactiveActivity,
       nextAction: 'continue_scaffolding',
       isCompleted: false,
       isMock: true,
@@ -482,112 +473,77 @@ export async function processTutorTurn(params: {
   // =========================================================================
   // Mock 적응형 스캐폴딩 & 재평가 엔진 (API 키 없이도 모든 교육공학 루프 체험 가능)
   // =========================================================================
-  await new Promise((resolve) => setTimeout(resolve, 380));
+  await new Promise((resolve) => setTimeout(resolve, 350));
+
+  const keywords = Array.from(
+    new Set([
+      ...(thinkers ?? []),
+      ...(primaryOpt?.conceptTags ?? []),
+      ...(primaryOpt?.explanation
+        .replace(/[^가-힣a-zA-Z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 2) ?? []),
+    ])
+  );
+  const matched = keywords.filter((kw) => trimmed.includes(kw));
 
   const isAskingHelp =
     trimmed.includes('모르겠') ||
     trimmed.includes('힌트') ||
-    trimmed.includes('헷갈') ||
-    trimmed.includes('못 찾');
+    trimmed.includes('전혀') ||
+    trimmed.includes('안 떠올') ||
+    trimmed.includes('기억 안') ||
+    trimmed.includes('못 찾') ||
+    trimmed.includes('쉽게 설명');
 
-  // 1. 초기 수준 미분류('unknown')에서 학생이 진단 응답을 고른 경우
-  if (
-    session.initialBloomLevel === 'unknown' &&
-    studentTurnCount === 1
-  ) {
-    let nextLevel: Exclude<BloomLevel, 'unknown'> = 'understand';
-    let msg = '';
-    if (trimmed.includes('기억') || trimmed.includes('뜻')) {
-      nextLevel = 'remember';
-      msg = `[데모 Mock 튜터 · 기억 단계로 진단] 좋아요! 뜻부터 가볍게 짚고 넘어가요.\n\n핵심 개념을 쉽게 풀면 **"${primaryOpt?.explanation ?? ''}"**라는 뜻이에요. 그렇다면 이 선지(**"${primaryOpt?.optionText ?? ''}"**)는 O(맞음)일까요, X(틀림)일까요?`;
-      return {
-        bloomLevel: nextLevel,
-        learningStage: 'evaluation',
-        diagnosisReason: '초기 진단 결과 기초 개념 기억 보완 필요',
-        supportType: 'quiz',
-        scaffoldingIntensity: 'high',
-        message: msg,
-        quickReplies: ['O (옳은 선지)', 'X (틀린 선지)', '모르겠어요'],
-        interactiveActivity: {
+  const isConfused =
+    trimmed.includes('헷갈') ||
+    trimmed.includes('섞여') ||
+    trimmed.includes('구분') ||
+    trimmed.includes('차이') ||
+    trimmed.includes('비슷');
+
+  const isWantApply =
+    trimmed.includes('적용') ||
+    trimmed.includes('대입') ||
+    trimmed.includes('확인 문제');
+
+  const transferOpt = findVerifiedTransferOption(
+    session.conceptName,
+    session.relatedOptionIds,
+    thinkers
+  );
+
+  const buildTransferActivity = (): InteractiveActivity =>
+    transferOpt
+      ? {
+          type: 'transfer_option',
+          prompt: transferOpt.optionText,
+          choices: ['O (옳은 선지)', 'X (틀린 선지)'],
+          correctAnswer: transferOpt.correctJudgment ? 'O' : 'X',
+          sourceLabel: `${transferOpt.academicYear}학년도 ${transferOpt.examType} ${transferOpt.questionNumber}번 ${circleNumber(transferOpt.optionNumber)}`,
+          relatedOptionId: transferOpt.optionId,
+        }
+      : {
           type: 'ox_quiz',
           prompt: primaryOpt?.optionText ?? '',
           choices: ['O (옳은 선지)', 'X (틀린 선지)'],
           correctAnswer: primaryOpt?.correctJudgment ? 'O' : 'X',
-          sourceLabel: primaryOpt?.source,
-        },
-        nextAction: 'start_evaluation',
-        isCompleted: false,
-        isMock: true,
-        apiFallbackReason,
-      };
-    }
-    if (trimmed.includes('적용') || trimmed.includes('대입')) {
-      nextLevel = 'apply';
-      msg = `[데모 Mock 튜터 · 적용 단계로 진단] 개념은 알고 계시니 문항 단서 연결 연습을 해봐요!\n\n해설의 핵심 근거는 **"${primaryOpt?.explanation ?? ''}"**입니다. 이 근거를 아래 유사 기출 선지에 바로 적용해 볼까요?`;
-      const transferOpt = findVerifiedTransferOption(
-        session.conceptName,
-        session.relatedOptionIds,
-        thinkers
-      );
-      return {
-        bloomLevel: nextLevel,
-        learningStage: 'evaluation',
-        diagnosisReason: '초기 진단 결과 실전 선지 적용 훈련 필요',
-        supportType: 'quiz',
-        scaffoldingIntensity: 'low',
-        message: msg,
-        quickReplies: ['O (옳은 선지)', 'X (틀린 선지)', '힌트 주세요'],
-        interactiveActivity: transferOpt
-          ? {
-              type: 'transfer_option',
-              prompt: transferOpt.optionText,
-              choices: ['O (옳은 선지)', 'X (틀린 선지)'],
-              correctAnswer: transferOpt.correctJudgment ? 'O' : 'X',
-              sourceLabel: `${transferOpt.academicYear}학년도 ${transferOpt.examType} ${transferOpt.questionNumber}번 ${circleNumber(transferOpt.optionNumber)}`,
-              relatedOptionId: transferOpt.optionId,
-            }
-          : {
-              type: 'ox_quiz',
-              prompt: primaryOpt?.optionText ?? '',
-              choices: ['O (옳은 선지)', 'X (틀린 선지)'],
-              correctAnswer: primaryOpt?.correctJudgment ? 'O' : 'X',
-              sourceLabel: '[AI 연습 문항]',
-            },
-        nextAction: 'start_evaluation',
-        isCompleted: false,
-        isMock: true,
-        apiFallbackReason,
-      };
-    }
+          sourceLabel: '[AI 확인 문항]',
+        };
 
-    // Understand
-    return {
-      bloomLevel: 'understand',
-      learningStage: 'evaluation',
-      diagnosisReason: '초기 진단 결과 유사 개념 구별 필요',
-      supportType: 'comparison',
-      scaffoldingIntensity: 'medium',
-      message: `[데모 Mock 튜터 · 이해 단계로 진단] 좋아요! 두 입장의 차이를 명확히 가르는 게 핵심이에요.\n\n**"${primaryOpt?.explanation ?? ''}"**\n\n방금 핵심을 확인했으니, 이제 선생님이 되었다고 생각하고 **${session.conceptName}**의 핵심 기준을 저에게 한 문장으로 설명해 줄래요?`,
-      quickReplies: ['모르겠어요, 예시를 먼저 보여주세요'],
-      interactiveActivity: {
-        type: 'self_teaching',
-        prompt: `${session.conceptName}의 핵심 기준을 나만의 쉬운 말로 설명해 보세요.`,
-      },
-      nextAction: 'start_evaluation',
-      isCompleted: false,
-      isMock: true,
-      apiFallbackReason,
-    };
-  }
-
-  // 2. 재평가(start_evaluation / retry_evaluation) 응답 채점 및 루프 처리
+  // 1. 재평가(start_evaluation / retry_evaluation) 응답 채점 및 루프 처리
   if (
     lastAiMeta?.nextAction === 'start_evaluation' ||
     lastAiMeta?.nextAction === 'retry_evaluation'
   ) {
     const activity = lastAiMeta.interactiveActivity;
+    const evalOpt =
+      (activity?.relatedOptionId
+        ? getOmrOptionById(activity.relatedOptionId)
+        : undefined) ?? primaryOpt;
 
-    // 2-A. OX 퀴즈 또는 유사 문항(transfer_option) 채점
+    // 1-A. OX 퀴즈 또는 유사 기출 문항(transfer_option) 채점
     if (
       activity &&
       (activity.type === 'ox_quiz' || activity.type === 'transfer_option') &&
@@ -598,12 +554,15 @@ export async function processTutorTurn(params: {
 
       if (!pickedO && !pickedX) {
         return {
-          bloomLevel: session.currentBloomLevel,
+          bloomLevel:
+            session.currentBloomLevel === 'unknown'
+              ? 'remember'
+              : session.currentBloomLevel,
           learningStage: 'evaluation',
-          diagnosisReason: '추가 힌트 요청',
+          diagnosisReason: '평가 중 추가 힌트 요청 — 지원 강도 상향',
           supportType: 'hint',
           scaffoldingIntensity: 'high',
-          message: `[데모 Mock 튜터] 괜찮아요! 힌트를 드릴게요: **"${primaryOpt?.explanation ?? ''}"**\n\n이 힌트를 보고 다시 한번 **O**인지 **X**인지 골라볼까요?`,
+          message: `괜찮아요! 판단 근거를 먼저 짚어드릴게요.\n\n**핵심 해설**: "${evalOpt?.explanation ?? ''}"\n\n이 기준을 바탕으로 아래 선지가 **O(옳음)**인지 **X(틀림)**인지 골라볼까요?`,
           quickReplies: ['O (옳은 선지)', 'X (틀린 선지)'],
           interactiveActivity: activity,
           nextAction: 'retry_evaluation',
@@ -617,19 +576,27 @@ export async function processTutorTurn(params: {
       const passed = userAns === activity.correctAnswer;
 
       if (passed) {
+        const finalLevel =
+          session.currentBloomLevel === 'unknown'
+            ? activity.type === 'transfer_option'
+              ? 'apply'
+              : 'remember'
+            : session.currentBloomLevel;
         return {
-          bloomLevel: session.currentBloomLevel,
+          bloomLevel: finalLevel,
           learningStage: 'completed',
           diagnosisReason: '재평가 문항 정확히 해결',
           supportType: 'feedback',
           scaffoldingIntensity: 'low',
-          message: `[데모 Mock 튜터] 정확해요! 정답은 **${activity.correctAnswer}**입니다.\n\n핵심 기준을 스스로 적용해 내셨네요. 이번 개념의 **${session.currentBloomLevel === 'remember' ? '기억' : session.currentBloomLevel === 'understand' ? '이해' : '적용'}** 단계 학습 목표에 도달했습니다!`,
+          message: `정확해요! 정답은 **${activity.correctAnswer}**입니다.\n\n**근거 확인:** ${evalOpt?.explanation ?? ''}\n\n스스로 선지의 정오를 가려내며 이번 단계 목표에 도달했어요!`,
           quickReplies: [],
           nextAction: 'complete',
           evaluationResult: {
             passed: true,
             wellUnderstood: `${activity.correctAnswer} 판단을 정확히 맞히며 핵심 기준을 적용했습니다.`,
-            toSupplement: '다음에도 선지 속 조건을 먼저 확인하는 습관을 유지해 보세요.',
+            toSupplement:
+              evalOpt?.explanation ||
+              '다음에도 선지 속 조건을 먼저 확인해 보세요.',
           },
           isCompleted: true,
           isMock: true,
@@ -637,21 +604,29 @@ export async function processTutorTurn(params: {
         };
       }
 
-      // 목표 미도달 → 추가 스캐폴딩 후 재평가
+      // 목표 미도달 → 부족한 부분 진단 + 추가 스캐폴딩 후 재평가
       return {
-        bloomLevel: session.currentBloomLevel,
+        bloomLevel:
+          session.currentBloomLevel === 'unknown'
+            ? 'remember'
+            : session.currentBloomLevel,
         learningStage: 'evaluation',
-        diagnosisReason: '재평가 미도달 — 추가 스캐폴딩 제공',
+        diagnosisReason: '재평가 미도달 — 오답 근거 안내 및 재평가 루프',
         supportType: 'feedback',
         scaffoldingIntensity: 'high',
-        message: `[데모 Mock 튜터] 아쉽지만 **${userAns}**가 아니에요! 다시 한 번 같이 볼까요?\n\n검증된 해설의 핵심은 **"${primaryOpt?.explanation ?? ''}"**입니다. 이 기준에 비추어 다시 판단해 보세요.`,
-        quickReplies: ['O (옳은 선지)', 'X (틀린 선지)'],
+        message: `아쉽지만 **${userAns}**가 아니에요. 왜 헷갈렸는지 같이 확인해 볼게요.\n\n**공식 해설 근거:** "${evalOpt?.explanation ?? ''}"\n\n이 조건에 비추어 다시 한 번 **O** 또는 **X**를 선택해 보세요.`,
+        quickReplies: [
+          'O (옳은 선지)',
+          'X (틀린 선지)',
+          '모르겠어요 · 힌트 주세요',
+        ],
         interactiveActivity: activity,
         nextAction: 'retry_evaluation',
         evaluationResult: {
           passed: false,
-          wellUnderstood: '끝까지 스스로 판단해 보려고 시도한 점이 좋아요.',
-          toSupplement: primaryOpt?.explanation ?? '핵심 조건을 다시 확인해 주세요.',
+          wellUnderstood: '스스로 판단을 시도한 점이 좋아요.',
+          toSupplement:
+            evalOpt?.explanation ?? '핵심 조건을 다시 확인해 주세요.',
         },
         isCompleted: false,
         isMock: true,
@@ -659,32 +634,42 @@ export async function processTutorTurn(params: {
       };
     }
 
-    // 2-B. Self-teaching 평가 (핵심 키워드 포함 여부 및 길이 검증)
-    const keywords = Array.from(
-      new Set([
-        ...(thinkers ?? []),
-        ...(primaryOpt?.explanation
-          .replace(/[^가-힣a-zA-Z0-9\s]/g, ' ')
-          .split(/\s+/)
-          .filter((w) => w.length >= 2) ?? []),
-      ])
-    );
-    const matched = keywords.filter((kw) => trimmed.includes(kw));
-    const passed = !isAskingHelp && matched.length >= 2 && trimmed.length >= 10;
+    // 1-B. Self-teaching 평가 (핵심 키워드 포함 여부 및 길이 검증)
+    if (isAskingHelp) {
+      return {
+        bloomLevel: 'understand',
+        learningStage: 'evaluation',
+        diagnosisReason: 'Self-teaching 중 힌트 요청 — 스캐폴딩 제공',
+        supportType: 'hint',
+        scaffoldingIntensity: 'high',
+        message: `부담 갖지 마세요! 아래 힌트를 참고해 핵심 기준 한 가지만 내 말로 적어보세요.\n\n**핵심 힌트:** "${primaryOpt?.explanation ?? ''}"`,
+        quickReplies: [],
+        interactiveActivity: {
+          type: 'self_teaching',
+          prompt: `${session.conceptName}의 핵심 구별 기준을 한두 문장으로 적어주세요.`,
+        },
+        nextAction: 'retry_evaluation',
+        isCompleted: false,
+        isMock: true,
+        apiFallbackReason,
+      };
+    }
+
+    const passed = matched.length >= 2 && trimmed.length >= 10;
 
     if (passed) {
       return {
-        bloomLevel: session.currentBloomLevel,
+        bloomLevel: 'understand',
         learningStage: 'completed',
         diagnosisReason: 'Self-teaching 핵심 개념 설명 확인',
         supportType: 'feedback',
         scaffoldingIntensity: 'low',
-        message: `[데모 Mock 튜터] 정말 잘 가르쳐 주셨어요! **'${matched.slice(0, 3).join(', ')}'** 핵심 포인트를 정확히 짚어내셨습니다.\n\n스스로 설명하는 데 성공했으므로 **이해(Understand)** 단계 학습을 완료하고 기록에 저장할게요!`,
+        message: `정말 잘 설명해 주셨어요! **'${matched.slice(0, 3).join(', ')}'** 핵심 포인트를 정확히 짚어내셨습니다.\n\n스스로 설명하는 데 성공했으므로 **이해(Understand)** 단계 평가를 통과했어요!`,
         quickReplies: [],
         nextAction: 'complete',
         evaluationResult: {
           passed: true,
-          wellUnderstood: `'${matched.slice(0, 3).join(', ')}' 핵심 개념을 자신의 말로 정확히 설명했습니다.`,
+          wellUnderstood: `'${matched.slice(0, 3).join(', ')}' 핵심 개념을 자신의 말로 설명했습니다.`,
           toSupplement: `공식 해설 요약: ${primaryOpt?.explanation ?? ''}`,
         },
         isCompleted: true,
@@ -693,14 +678,18 @@ export async function processTutorTurn(params: {
       };
     }
 
-    // Self-teaching 미도달 시 추가 스캐폴딩 제공 후 재평가
+    // Self-teaching 미도달 → 누락된 핵심 조건 안내 후 재평가
     return {
-      bloomLevel: session.currentBloomLevel,
+      bloomLevel: 'understand',
       learningStage: 'evaluation',
-      diagnosisReason: 'Self-teaching 보완 필요 — 추가 힌트 제공',
+      diagnosisReason: 'Self-teaching 보완 필요 — 핵심 조건 힌트 제공',
       supportType: 'hint',
       scaffoldingIntensity: 'high',
-      message: `[데모 Mock 튜터] 조금 더 핵심 기준이 들어가면 완벽해요!\n\n힌트: **"${primaryOpt?.explanation ?? ''}"**\n\n위 내용을 참고해서, 이번엔 **선생님처럼 핵심 차이 한 가지만** 다시 설명해 줄래요?`,
+      message: `${
+        matched.length > 0
+          ? `**'${matched[0]}'** 부분은 잘 짚으셨어요! 다만 핵심 조건이 조금 더 들어가면 완벽해요.`
+          : '아직 핵심 구별 기준이 충분히 드러나지 않았어요.'
+      }\n\n**보완 힌트:** "${primaryOpt?.explanation ?? ''}"\n\n위 내용을 참고해서 **핵심 기준 한 가지**를 넣어 다시 설명해 줄래요?`,
       quickReplies: [],
       interactiveActivity: {
         type: 'self_teaching',
@@ -709,10 +698,13 @@ export async function processTutorTurn(params: {
       nextAction: 'retry_evaluation',
       evaluationResult: {
         passed: false,
-        wellUnderstood: isAskingHelp
-          ? '어려운 부분을 솔직하게 알려주셔서 좋아요.'
-          : '개념을 설명하려는 시도는 좋았어요.',
-        toSupplement: '해설의 핵심 조건이나 사상가의 입장을 포함해 설명해 보세요.',
+        wellUnderstood:
+          matched.length > 0
+            ? `'${matched[0]}' 관련 방향은 적절했습니다.`
+            : '개념을 설명하려는 시도는 좋았어요.',
+        toSupplement:
+          primaryOpt?.explanation ??
+          '해설의 핵심 조건이나 사상가의 입장을 포함해 설명해 보세요.',
       },
       isCompleted: false,
       isMock: true,
@@ -720,104 +712,138 @@ export async function processTutorTurn(params: {
     };
   }
 
-  // 3. 스캐폴딩 단계 (Contingency & Fading): 도움 요청 시 쉬운 지원, 아니면 재평가로 이행
-  if (isAskingHelp) {
-    return {
-      bloomLevel: session.currentBloomLevel,
-      learningStage: 'evaluation',
-      diagnosisReason: '학습자 도움 요청에 따른 Contingency 스캐폴딩 상향',
-      supportType: 'example',
-      scaffoldingIntensity: 'high',
-      message: `[데모 Mock 튜터 · 집중 힌트] 괜찮아요! 핵심부터 쉽게 짚어드릴게요.\n\n**핵심 내용**: "${primaryOpt?.explanation ?? ''}"\n\n이 설명을 바탕으로 먼저 간단한 **O/X 확인**부터 해볼까요?`,
-      quickReplies: ['O (옳은 선지)', 'X (틀린 선지)'],
-      interactiveActivity: {
-        type: 'ox_quiz',
-        prompt: primaryOpt?.optionText ?? '',
-        choices: ['O (옳은 선지)', 'X (틀린 선지)'],
-        correctAnswer: primaryOpt?.correctJudgment ? 'O' : 'X',
-        sourceLabel: primaryOpt?.source,
-      },
-      nextAction: 'start_evaluation',
-      isCompleted: false,
-      isMock: true,
-      apiFallbackReason,
-    };
-  }
+  // 2. 진단 및 적응적 스캐폴딩 단계 (동일 선지·동일 이유라도 실제 응답에 따라 지원 차별화)
+  // 2-A. 전혀 모르거나 기초 개념이 비어 있는 응답 (학생 A 유형) → 기억(Remember) + 쉬운 사례/시나리오
+  if (isAskingHelp || (matched.length === 0 && !isConfused && !isWantApply)) {
+    const scenarioText = primaryOpt?.explanation
+      ? `생각해 볼 상황: 시험에서 **"${primaryOpt.optionText}"** 같은 문장이 나오면, 핵심 기준은 **${primaryOpt.explanation}**입니다.`
+      : `생각해 볼 상황: **${session.conceptName}**에서 가장 먼저 떠올려야 할 핵심 기준을 쉬운 말로 확인해 볼게요.`;
 
-  // 학생이 스스로 답을 시도한 경우 → Fading 후 Cognitive Level에 맞는 재평가로 전환
-  if (session.currentBloomLevel === 'remember') {
+    // 이미 한 번 쉬운 설명을 들은 뒤 '확인 문제 풀래요' 등을 누른 경우 → 새로운 확인 문항으로 평가
+    if (
+      trimmed.includes('이해됐') ||
+      trimmed.includes('확인 문제') ||
+      studentTurnCount >= 2
+    ) {
+      const act = buildTransferActivity();
+      return {
+        bloomLevel: 'remember',
+        learningStage: 'evaluation',
+        diagnosisReason: '기초 개념 안내 후 확인 문항 평가 전환',
+        supportType: 'quiz',
+        scaffoldingIntensity: 'medium',
+        message: `좋아요! 방금 확인한 핵심 뜻을 바탕으로 **새로운 확인 선지**를 한 번 판단해 볼까요?`,
+        quickReplies: [
+          'O (옳은 선지)',
+          'X (틀린 선지)',
+          '모르겠어요 · 힌트 주세요',
+        ],
+        interactiveActivity: act,
+        nextAction: 'start_evaluation',
+        isCompleted: false,
+        isMock: true,
+        apiFallbackReason,
+      };
+    }
+
     return {
       bloomLevel: 'remember',
-      learningStage: 'evaluation',
-      diagnosisReason: '기억 단계 확인 — OX 퀴즈 재평가 전환',
-      supportType: 'quiz',
-      scaffoldingIntensity: 'medium',
-      message: `[데모 Mock 튜터] 좋아요! 방금 떠올린 내용을 바탕으로 실제 선지 판단을 확인해 볼게요.\n\n해설 포인트(**"${primaryOpt?.explanation ?? ''}"**)를 떠올리며 아래 선지가 맞는지(O) 틀린지(X) 골라보세요.`,
-      quickReplies: ['O (옳은 선지)', 'X (틀린 선지)'],
-      interactiveActivity: {
-        type: 'ox_quiz',
-        prompt: primaryOpt?.optionText ?? '',
-        choices: ['O (옳은 선지)', 'X (틀린 선지)'],
-        correctAnswer: primaryOpt?.correctJudgment ? 'O' : 'X',
-        sourceLabel: primaryOpt?.source,
-      },
-      nextAction: 'start_evaluation',
+      learningStage: 'scaffolding',
+      diagnosisReason:
+        '실제 응답에서 기초 개념 회상 어려움 확인 → 기억 단계 고강도 스캐폴딩',
+      supportType: 'example',
+      scaffoldingIntensity: 'high',
+      message: `괜찮아요! 무리해서 외우려 하지 말고 쉬운 예시부터 같이 볼게요.\n\n${scenarioText}\n\n방금 설명한 핵심 내용이 조금 감이 오시나요?`,
+      quickReplies: [
+        '네, 이해됐어요! 확인 문제 풀래요',
+        '조금 더 쉽게 핵심 단어만 짚어주세요',
+      ],
+      nextAction: 'continue_scaffolding',
       isCompleted: false,
       isMock: true,
       apiFallbackReason,
     };
   }
 
-  if (session.currentBloomLevel === 'apply') {
-    const transferOpt = findVerifiedTransferOption(
-      session.conceptName,
-      session.relatedOptionIds,
-      thinkers
-    );
+  // 2-B. 일부 개념은 알지만 입장이 섞이거나 혼동하는 응답 (학생 B 유형) → 이해(Understand) + 비교 & Self-teaching
+  // 단, 핵심 키워드 2개 이상과 함께 적용 연습(isWantApply)을 요청한 학생 C 유형은 2-C로 우선 진행
+  if (
+    !(isWantApply && matched.length >= 2) &&
+    (isConfused || matched.length === 1)
+  ) {
+    const acknowledged =
+      matched.length === 1
+        ? `**'${matched[0]}'**에 주목하신 점은 아주 좋아요! `
+        : '';
+
+    // 2번째 스캐폴딩 턴이거나 학생이 직접 설명할 준비가 됐을 때만 Self-teaching으로 전환
+    if (trimmed.includes('직접 설명') || studentTurnCount >= 2) {
+      return {
+        bloomLevel: 'understand',
+        learningStage: 'evaluation',
+        diagnosisReason:
+          '유사 개념 비교 스캐폴딩 완료 → Self-teaching 이해도 평가 전환',
+        supportType: 'self_teaching',
+        scaffoldingIntensity: 'low',
+        message: `방향을 아주 잘 잡으셨어요! 이제 **선생님이 되었다고 생각하고**, "${session.conceptName}"의 핵심 구별 기준을 저에게 한두 문장으로 설명해 줄래요?`,
+        quickReplies: ['힌트 먼저 볼래요'],
+        interactiveActivity: {
+          type: 'self_teaching',
+          prompt: `${session.conceptName}의 핵심 구별 기준을 나만의 말로 설명해 주세요.`,
+        },
+        nextAction: 'start_evaluation',
+        isCompleted: false,
+        isMock: true,
+        apiFallbackReason,
+      };
+    }
+
+    const contrastTarget =
+      thinkers.length >= 2
+        ? `**${thinkers[0]}**과 **${thinkers[1]}**의 입장 차이`
+        : `**${session.conceptName}**의 핵심 판단 기준`;
+
     return {
-      bloomLevel: 'apply',
-      learningStage: 'evaluation',
-      diagnosisReason: '적용 단계 확인 — 유사 기출 선지 전이 평가',
-      supportType: 'quiz',
-      scaffoldingIntensity: 'low',
-      message: `[데모 Mock 튜터] 핵심 단서를 잘 짚으셨어요! 이제 힌트 없이 **다른 실제 기출 선지**에 배운 기준을 바로 적용해 볼까요?`,
-      quickReplies: ['O (옳은 선지)', 'X (틀린 선지)'],
-      interactiveActivity: transferOpt
-        ? {
-            type: 'transfer_option',
-            prompt: transferOpt.optionText,
-            choices: ['O (옳은 선지)', 'X (틀린 선지)'],
-            correctAnswer: transferOpt.correctJudgment ? 'O' : 'X',
-            sourceLabel: `${transferOpt.academicYear}학년도 ${transferOpt.examType} ${transferOpt.questionNumber}번 ${circleNumber(transferOpt.optionNumber)}`,
-            relatedOptionId: transferOpt.optionId,
-          }
-        : {
-            type: 'ox_quiz',
-            prompt: primaryOpt?.optionText ?? '',
-            choices: ['O (옳은 선지)', 'X (틀린 선지)'],
-            correctAnswer: primaryOpt?.correctJudgment ? 'O' : 'X',
-            sourceLabel: '[AI 연습 문항]',
-          },
-      nextAction: 'start_evaluation',
+      bloomLevel: 'understand',
+      learningStage: 'scaffolding',
+      diagnosisReason:
+        '부분 이해 및 개념 혼동 확인 → 이해 단계 비교 스캐폴딩',
+      supportType: 'comparison',
+      scaffoldingIntensity: 'medium',
+      message: `${acknowledged}헷갈리기 쉬운 지점을 딱 짚어드릴게요.\n\n**공식 해설 기준:** "${primaryOpt?.explanation ?? ''}"\n\n이 기준을 보면 ${contrastTarget}가 분명해집니다. 이제 위 기준을 자신의 말로 한 번 정리해 볼까요?`,
+      quickReplies: [
+        '이해했어요, 직접 설명해 볼게요',
+        '모르겠어요, 더 쉬운 예시로 알려주세요',
+      ],
+      nextAction: 'continue_scaffolding',
       isCompleted: false,
       isMock: true,
       apiFallbackReason,
     };
   }
 
-  // Understand → Self-teaching
+  // 2-C. 개념을 정확히 설명했거나 적용 단계 연습을 원하는 응답 (학생 C 유형) → 적용(Apply) + 새로운 기출 선지 전이 평가
+  const applyActivity = buildTransferActivity();
   return {
-    bloomLevel: 'understand',
+    bloomLevel: 'apply',
     learningStage: 'evaluation',
-    diagnosisReason: '이해 단계 확인 — Self-teaching 재평가 전환',
-    supportType: 'self_teaching',
+    diagnosisReason:
+      matched.length >= 2
+        ? `핵심 키워드('${matched.slice(0, 2).join(', ')}') 이해 확인 → 적용 단계 전이 평가`
+        : '적용 연습 요청 확인 → 새로운 기출 선지 전이 평가',
+    supportType: 'quiz',
     scaffoldingIntensity: 'low',
-    message: `[데모 Mock 튜터] 방향을 아주 잘 잡으셨어요! 이제 **선생님이 되었다고 생각하고**, "${session.conceptName}"의 핵심 구별 기준을 저에게 한두 문장으로 설명해 줄래요?`,
-    quickReplies: ['모르겠어요, 힌트 주세요'],
-    interactiveActivity: {
-      type: 'self_teaching',
-      prompt: `${session.conceptName}의 핵심 구별 기준을 AI 학생에게 설명해 주세요.`,
-    },
+    message: `${
+      matched.length >= 2
+        ? `**'${matched.slice(0, 2).join(', ')}'** 핵심 기준을 정확히 알고 계시네요! `
+        : ''
+    }이제 힌트 없이 **새로운 기출 선지**에 배운 기준을 바로 적용해 볼까요?`,
+    quickReplies: [
+      'O (옳은 선지)',
+      'X (틀린 선지)',
+      '모르겠어요 · 힌트 주세요',
+    ],
+    interactiveActivity: applyActivity,
     nextAction: 'start_evaluation',
     isCompleted: false,
     isMock: true,

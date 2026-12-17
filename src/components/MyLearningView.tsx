@@ -150,9 +150,18 @@ export function MyLearningView({
           <div className="v2-map-grid-wrap">
             <div className="v2-map-header-row">
               <span className="v2-map-col-head is-left">핵심 개념</span>
-              <span className="v2-map-col-head">기억</span>
-              <span className="v2-map-col-head">이해</span>
-              <span className="v2-map-col-head">적용</span>
+              <div className="v2-map-col-head">
+                <div>기억</div>
+                <span className="v2-map-col-sub">핵심 개념 식별</span>
+              </div>
+              <div className="v2-map-col-head">
+                <div>이해</div>
+                <span className="v2-map-col-sub">입장 구별·설명</span>
+              </div>
+              <div className="v2-map-col-head">
+                <div>적용</div>
+                <span className="v2-map-col-sub">새 문항 적용</span>
+              </div>
             </div>
 
             <div className="v2-map-rows">
