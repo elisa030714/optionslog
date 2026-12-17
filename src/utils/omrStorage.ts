@@ -188,15 +188,19 @@ export function updateConceptBloomMastery(params: {
     updatedAt: new Date().toISOString(),
   };
 
-  // 다음 학습 목표 추천 계산
-  if (updated.remember !== '평가 통과') {
-    updated.recommendedNextGoal = '기억(Remember): 핵심 개념과 사상가 주장 확인하기';
-  } else if (updated.understand !== '평가 통과') {
-    updated.recommendedNextGoal = '이해(Understand): 유사 사상가·개념 차이 구별하기';
-  } else if (updated.apply !== '평가 통과') {
-    updated.recommendedNextGoal = '적용(Apply): 새로운 기출 선지 및 사례에 적용하기';
+  // 다음 학습 목표 추천 계산 (상위 단계 통과 시 하위 단계로 되돌아가지 않음)
+  if (updated.apply === '평가 통과') {
+    updated.recommendedNextGoal =
+      '적용(Apply) 단계 평가 통과 (다른 개념 복습 또는 실전 유지 권장)';
+  } else if (updated.understand === '평가 통과') {
+    updated.recommendedNextGoal =
+      '적용(Apply): 새로운 기출 선지 및 사례에 적용하기';
+  } else if (updated.remember === '평가 통과') {
+    updated.recommendedNextGoal =
+      '이해(Understand): 유사 사상가·개념 차이 구별하기';
   } else {
-    updated.recommendedNextGoal = '기억·이해·적용 3단계 평가 통과 (유사 문항 유지 복습 권장)';
+    updated.recommendedNextGoal =
+      '기억(Remember): 핵심 개념과 사상가 주장 확인하기';
   }
 
   const next = {

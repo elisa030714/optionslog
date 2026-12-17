@@ -266,23 +266,29 @@ export function AiTutorView({
     updatedAt: '',
   };
 
-  const nextChallengeLevel: 'remember' | 'understand' | 'apply' | null =
-    conceptMastery.remember !== '평가 통과'
-      ? 'remember'
-      : conceptMastery.understand !== '평가 통과'
-        ? 'understand'
-        : conceptMastery.apply !== '평가 통과'
-          ? 'apply'
-          : null;
+  // 현재 완료한 단계보다 상위 단계(기억 → 이해 → 적용)만 다음 도전으로 제시 (절대 하위 단계로 되돌아가지 않음)
+  const nextChallengeLevel: 'remember' | 'understand' | 'apply' | null = (() => {
+    const cur = session.currentBloomLevel;
+    if (cur === 'apply') {
+      return null;
+    }
+    if (cur === 'understand') {
+      return conceptMastery.apply !== '평가 통과' ? 'apply' : null;
+    }
+    if (cur === 'remember') {
+      if (conceptMastery.understand !== '평가 통과') return 'understand';
+      if (conceptMastery.apply !== '평가 통과') return 'apply';
+      return null;
+    }
+    return null;
+  })();
 
   const nextChallengeLabel =
-    nextChallengeLevel === 'remember'
-      ? '기억'
-      : nextChallengeLevel === 'understand'
-        ? '이해'
-        : nextChallengeLevel === 'apply'
-          ? '적용'
-          : '';
+    nextChallengeLevel === 'understand'
+      ? '이해'
+      : nextChallengeLevel === 'apply'
+        ? '적용'
+        : '';
 
   const currentStage: LearningStage =
     session.status === '평가 통과'

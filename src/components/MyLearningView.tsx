@@ -117,11 +117,11 @@ export function MyLearningView({
       '진행 중인 AI 복습 대화를 마치고 이해도 확인 평가를 통과해 보세요.';
   } else if (nextCluster) {
     const m = masteryMap[nextCluster.conceptName];
-    if (m && m.remember === '평가 통과' && m.understand === '평가 통과') {
+    if (m && m.understand === '평가 통과' && m.apply !== '평가 통과') {
       goalTitle = `${nextCluster.conceptName}를 새로운 문제에 적용하기`;
       goalDesc =
-        '핵심 개념을 기억하고 이해하는 평가를 통과했어요. 이제 적용 단계에 도전해 보세요.';
-    } else if (m && m.remember === '평가 통과') {
+        '개념 이해 평가를 통과했어요. 이제 적용 단계에 도전해 보세요.';
+    } else if (m && m.remember === '평가 통과' && m.understand !== '평가 통과') {
       goalTitle = `${nextCluster.conceptName}의 핵심 입장 구별하기`;
       goalDesc =
         '기초 기억 확인을 마쳤어요. 유사 개념과의 차이를 이해하고 직접 설명해 보세요.';
