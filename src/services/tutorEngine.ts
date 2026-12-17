@@ -377,7 +377,7 @@ export async function processTutorTurn(params: {
   mode: 'mock' | 'api';
 }): Promise<TutorTurnResponse> {
   const { session, userMessage, mode } = params;
-  const trimmed = userMessage.trim();
+  const rawTrimmed = userMessage.trim();
   const options = session.relatedOptionIds
     .map((id) => getOmrOptionById(id))
     .filter((o): o is OmrOptionData => Boolean(o));
@@ -388,6 +388,36 @@ export async function processTutorTurn(params: {
   const lastAiMeta = aiTurns[aiTurns.length - 1]?.turnMeta;
   const studentTurnCount =
     session.messages.filter((m) => m.sender === 'student').length + 1;
+
+  // 사용자가 "1", "1번", "①" 등 번호로 입력한 경우 직전 선택지 텍스트로 정규화
+  const activeChoices = (() => {
+    const q = lastAiMeta?.quickReplies ?? [];
+    const a = lastAiMeta?.interactiveActivity?.choices ?? [];
+    const merged = [...q];
+    for (const c of a) {
+      if (!merged.includes(c)) merged.push(c);
+    }
+    return merged;
+  })();
+
+  const numberMatch = rawTrimmed.match(/^(?:([1-9])(?:번)?|([①②③④⑤]))$/);
+  const circleIdxMap: Record<string, number> = {
+    '①': 0,
+    '②': 1,
+    '③': 2,
+    '④': 3,
+    '⑤': 4,
+  };
+  let resolvedChoiceText = rawTrimmed;
+  if (numberMatch && activeChoices.length > 0) {
+    const idx = numberMatch[1]
+      ? Number(numberMatch[1]) - 1
+      : (circleIdxMap[numberMatch[2]] ?? -1);
+    if (idx >= 0 && idx < activeChoices.length) {
+      resolvedChoiceText = activeChoices[idx];
+    }
+  }
+  const trimmed = resolvedChoiceText;
 
   let apiFallbackReason: string | undefined;
 
@@ -407,10 +437,14 @@ export async function processTutorTurn(params: {
           initialDiagnosisNote: session.initialDiagnosisNote,
           lastAction: lastAiMeta?.nextAction ?? 'continue_scaffolding',
           lastActivity: lastAiMeta?.interactiveActivity ?? null,
+          lastQuickReplies: lastAiMeta?.quickReplies ?? [],
           userMessage: trimmed.slice(0, 400),
           history: session.messages.slice(-6).map((m) => ({
             role: m.sender === 'student' ? 'user' : 'assistant',
-            content: m.text,
+            content:
+              m.sender === 'ai' && m.turnMeta?.quickReplies?.length
+                ? `${m.text}\n[제시한 선택지: ${m.turnMeta.quickReplies.join(' | ')}]`
+                : m.text,
           })),
           options: options.map((o) => ({
             optionId: o.optionId,
@@ -549,8 +583,22 @@ export async function processTutorTurn(params: {
       (activity.type === 'ox_quiz' || activity.type === 'transfer_option') &&
       activity.correctAnswer
     ) {
-      const pickedO = trimmed.startsWith('O') || trimmed.includes('옳은');
-      const pickedX = trimmed.startsWith('X') || trimmed.includes('틀린');
+      const upper = trimmed.toUpperCase();
+      const pickedO =
+        upper === 'O' ||
+        upper.startsWith('O ') ||
+        upper.startsWith('O(') ||
+        trimmed === 'ㅇ' ||
+        trimmed.includes('옳은') ||
+        trimmed.includes('맞');
+      const pickedX =
+        upper === 'X' ||
+        upper.startsWith('X ') ||
+        upper.startsWith('X(') ||
+        trimmed === 'ㅌ' ||
+        trimmed.includes('틀린') ||
+        trimmed.includes('아님') ||
+        trimmed.includes('거짓');
 
       if (!pickedO && !pickedX) {
         return {
@@ -627,6 +675,86 @@ export async function processTutorTurn(params: {
           wellUnderstood: '스스로 판단을 시도한 점이 좋아요.',
           toSupplement:
             evalOpt?.explanation ?? '핵심 조건을 다시 확인해 주세요.',
+        },
+        isCompleted: false,
+        isMock: true,
+        apiFallbackReason,
+      };
+    }
+
+    // 1-A-2. 일반 객관식(term_select 등) 채점 — 선택지 중 correctAnswer가 있는 경우
+    if (
+      activity &&
+      activity.type === 'term_select' &&
+      activity.correctAnswer
+    ) {
+      if (isAskingHelp) {
+        return {
+          bloomLevel:
+            session.currentBloomLevel === 'unknown'
+              ? 'remember'
+              : session.currentBloomLevel,
+          learningStage: 'evaluation',
+          diagnosisReason: '선택형 확인 중 힌트 요청',
+          supportType: 'hint',
+          scaffoldingIntensity: 'high',
+          message: `힌트를 드릴게요!\n\n**핵심 해설:** "${evalOpt?.explanation ?? ''}"\n\n이 기준을 보고 다시 선택해 보세요.`,
+          quickReplies: activity.choices ?? [],
+          interactiveActivity: activity,
+          nextAction: 'retry_evaluation',
+          isCompleted: false,
+          isMock: true,
+          apiFallbackReason,
+        };
+      }
+
+      const isMatch =
+        trimmed === activity.correctAnswer ||
+        trimmed.includes(activity.correctAnswer) ||
+        activity.correctAnswer.includes(trimmed);
+
+      if (isMatch) {
+        return {
+          bloomLevel:
+            session.currentBloomLevel === 'unknown'
+              ? 'remember'
+              : session.currentBloomLevel,
+          learningStage: 'completed',
+          diagnosisReason: '선택형 확인 문항 정답',
+          supportType: 'feedback',
+          scaffoldingIntensity: 'low',
+          message: `정확해요! **${activity.correctAnswer}**이(가) 정답입니다.\n\n**근거 확인:** ${evalOpt?.explanation ?? ''}`,
+          quickReplies: [],
+          nextAction: 'complete',
+          evaluationResult: {
+            passed: true,
+            wellUnderstood: `'${activity.correctAnswer}'을(를) 정확히 선택했습니다.`,
+            toSupplement:
+              evalOpt?.explanation || '핵심 개념을 잘 파악하고 있습니다.',
+          },
+          isCompleted: true,
+          isMock: true,
+          apiFallbackReason,
+        };
+      }
+
+      return {
+        bloomLevel:
+          session.currentBloomLevel === 'unknown'
+            ? 'remember'
+            : session.currentBloomLevel,
+        learningStage: 'evaluation',
+        diagnosisReason: '선택형 확인 오답 — 추가 힌트 제공',
+        supportType: 'feedback',
+        scaffoldingIntensity: 'high',
+        message: `아쉽지만 선택하신 보기는 정답이 아니에요.\n\n**공식 해설 근거:** "${evalOpt?.explanation ?? ''}"\n\n위 근거를 참고해 다시 골라볼까요?`,
+        quickReplies: activity.choices ?? [],
+        interactiveActivity: activity,
+        nextAction: 'retry_evaluation',
+        evaluationResult: {
+          passed: false,
+          wellUnderstood: '스스로 보기를 골라보며 확인한 점이 좋아요.',
+          toSupplement: evalOpt?.explanation ?? '핵심 조건을 다시 확인해 주세요.',
         },
         isCompleted: false,
         isMock: true,

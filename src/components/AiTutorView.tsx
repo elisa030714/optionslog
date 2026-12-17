@@ -294,8 +294,27 @@ export function AiTutorView({
   const currentStageIdx = STAGE_STEPS.findIndex((s) => s.key === currentStage);
 
   const handleSend = async (textToSend: string) => {
-    const trimmed = textToSend.trim();
-    if (!trimmed || isSending || isInitializing) return;
+    const rawTrimmed = textToSend.trim();
+    if (!rawTrimmed || isSending || isInitializing) return;
+
+    // 사용자가 1, 2, 3 등 번호만 입력해도 현재 선택지 버튼과 정확히 매칭
+    let trimmed = rawTrimmed;
+    const numMatch = rawTrimmed.match(/^(?:([1-9])(?:번)?|([①②③④⑤]))$/);
+    const circleIdx: Record<string, number> = {
+      '①': 0,
+      '②': 1,
+      '③': 2,
+      '④': 3,
+      '⑤': 4,
+    };
+    if (numMatch && stackedChoices.length > 0) {
+      const idx = numMatch[1]
+        ? Number(numMatch[1]) - 1
+        : (circleIdx[numMatch[2]] ?? -1);
+      if (idx >= 0 && idx < stackedChoices.length) {
+        trimmed = stackedChoices[idx];
+      }
+    }
 
     const userMsg: TutorMessage = {
       id: `msg_user_${Date.now()}`,

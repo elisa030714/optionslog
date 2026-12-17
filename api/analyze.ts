@@ -53,6 +53,7 @@ interface VercelRequest {
     initialDiagnosisNote?: string;
     lastAction?: string;
     lastActivity?: unknown;
+    lastQuickReplies?: string[];
     userMessage?: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   };
@@ -141,6 +142,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     initialDiagnosisNote = '',
     lastAction = 'continue_scaffolding',
     lastActivity = null,
+    lastQuickReplies = [],
     userMessage = '',
     history = [],
   } = req.body || {};
@@ -183,6 +185,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 3. 질문과 선택지의 의미적 일치:
    - 한 문장 서술형 질문이나 Self-teaching을 요구할 때는 단어형 선택지를 넣지 말고 quickReplies를 [] 또는 ["힌트 먼저 볼래요"]로만 두세요.
    - OX 또는 선택형 평가 문항에는 명확한 정답·오답 선택지(["O (옳은 선지)", "X (틀린 선지)"])를 제공하세요.
+   - 만약 1, 2, 3번 객관식이나 선택형 질문을 냈다면, 반드시 interactiveActivity에 { "type": "term_select" 또는 "ox_quiz", "prompt": "...", "choices": ["보기1", "보기2", "보기3"], "correctAnswer": "choices 중 정확한 정답 문자열 1개" }를 채우고 quickReplies도 동일하게 맞추세요.
+   - 학생이 번호("1", "1번", "①" 등)나 해당 보기 내용을 답했을 때 correctAnswer(또는 정답 보기)와 일치하면 반드시 evaluationResult.passed: true, isCompleted: true, nextAction: "complete"로 판정하세요. 절대로 모든 보기를 오답 처리하지 마세요.
+   - 선지의 정오(O/X) 판정은 반드시 입력 데이터의 options[].correctJudgment(true=O, false=X)를 기준으로 삼으세요.
    - 반드시 학습자의 직전 답변(studentReply)에서 맞은 점이나 혼동 지점을 구체적으로 언급하며 후속 질문을 생성하세요.
 4. Self-teaching 및 재평가:
    - lastAction이 "start_evaluation" 또는 "retry_evaluation"이면 학생의 답변을 검증된 해설(explanation)과 비교해 evaluationResult.passed를 판단하세요.
@@ -229,6 +234,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                   initialDiagnosisNote,
                   lastAction,
                   lastActivity,
+                  lastQuickReplies,
+                  expectedCorrectAnswer:
+                    lastActivity &&
+                    typeof lastActivity === 'object' &&
+                    'correctAnswer' in lastActivity
+                      ? (lastActivity as { correctAnswer?: string })
+                          .correctAnswer ?? null
+                      : null,
                   options,
                   recentHistory: history.slice(-6),
                   studentReply: userMessage.slice(0, 400),
@@ -252,6 +265,58 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       };
       const rawContent = completion.choices?.[0]?.message?.content || '{}';
       const parsed = JSON.parse(rawContent) as Record<string, unknown>;
+
+      // 직전 활동에 명시된 정답(correctAnswer)이 있고 학생이 그 정답을 정확히 선택했으면 서버에서도 통과 보장
+      const prevAct = lastActivity as
+        | { correctAnswer?: string; choices?: string[] }
+        | null
+        | undefined;
+      if (prevAct?.correctAnswer && userMessage) {
+        const normReply = userMessage.trim().toUpperCase();
+        const normAns = prevAct.correctAnswer.trim().toUpperCase();
+        const isOxMatch =
+          (normAns === 'O' &&
+            (normReply.startsWith('O') || normReply.includes('옳은'))) ||
+          (normAns === 'X' &&
+            (normReply.startsWith('X') || normReply.includes('틀린')));
+        const isExactMatch =
+          normReply === normAns ||
+          (normAns.length >= 2 && normReply.includes(normAns));
+        const isHelpReq =
+          userMessage.includes('모르겠') || userMessage.includes('힌트');
+
+        if (!isHelpReq && (isOxMatch || isExactMatch)) {
+          parsed.evaluationResult = {
+            passed: true,
+            wellUnderstood:
+              (parsed.evaluationResult as { wellUnderstood?: string } | null)
+                ?.wellUnderstood ||
+              `정답(${prevAct.correctAnswer})을 정확히 선택했습니다.`,
+            toSupplement:
+              (parsed.evaluationResult as { toSupplement?: string } | null)
+                ?.toSupplement ||
+              '핵심 판단 기준을 잘 적용했습니다.',
+          };
+        }
+      }
+
+      // evaluationResult.passed가 있으면 완료/재평가 상태를 서버에서 일관되게 보정
+      const evalObj = parsed.evaluationResult as
+        | { passed?: boolean }
+        | null
+        | undefined;
+      if (evalObj && typeof evalObj.passed === 'boolean') {
+        if (evalObj.passed) {
+          parsed.isCompleted = true;
+          parsed.nextAction = 'complete';
+          parsed.learningStage = 'completed';
+        } else {
+          parsed.isCompleted = false;
+          parsed.nextAction = 'retry_evaluation';
+          parsed.learningStage = 'evaluation';
+        }
+      }
+
       const validStages = ['diagnosis', 'scaffolding', 'evaluation', 'completed'];
       if (!validStages.includes(String(parsed.learningStage))) {
         parsed.learningStage = parsed.isCompleted
